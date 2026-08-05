@@ -1,0 +1,106 @@
+import type { Room } from '@livekit/rtc-node'
+import {
+    VOICE_TOPIC_STATE,
+    VOICE_TOPIC_TRANSCRIPT,
+    type VoiceAgentActivity,
+    type VoiceEndReason,
+    type VoiceEndedMessage,
+    type VoiceStateMessage,
+    type VoiceTranscriptMessage,
+    type VoiceUserActivity,
+} from './contracts.js'
+import { log } from './logger.js'
+
+const encoder = new TextEncoder()
+
+export class Publisher {
+    private readonly room: Room
+    private readonly startedAtMs: number
+    private readonly sessionId: string
+    private stateSnapshot: Omit<VoiceStateMessage, 'type' | 'offset_ms'> = {
+        agent: 'connecting',
+        user: 'silent',
+        paused: false,
+    }
+
+    constructor(room: Room, startedAtMs: number, sessionId: string) {
+        this.room = room
+        this.startedAtMs = startedAtMs
+        this.sessionId = sessionId
+    }
+
+    private offsetMs(): number {
+        return Math.max(0, Date.now() - this.startedAtMs)
+    }
+
+    private async publish(topic: string, payload: unknown, reliable: boolean): Promise<void> {
+        const participant = this.room.localParticipant
+        if (!participant) {
+            log.warn('publish skipped: no localParticipant', {
+                session_id: this.sessionId,
+                topic,
+            })
+            return
+        }
+        try {
+            const bytes = encoder.encode(JSON.stringify(payload))
+            await participant.publishData(bytes, { topic, reliable })
+        } catch (err) {
+            log.warn('publishData failed', {
+                session_id: this.sessionId,
+                topic,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+    }
+
+    transcript(msg: Omit<VoiceTranscriptMessage, 'type' | 'offset_ms'>): void {
+        const full: VoiceTranscriptMessage = {
+            type: 'transcript',
+            ...msg,
+            offset_ms: this.offsetMs(),
+        }
+        void this.publish(VOICE_TOPIC_TRANSCRIPT, full, true)
+    }
+
+    state(patch: Partial<Omit<VoiceStateMessage, 'type' | 'offset_ms'>>): void {
+        this.stateSnapshot = {
+            agent: patch.agent ?? this.stateSnapshot.agent,
+            user: patch.user ?? this.stateSnapshot.user,
+            paused: patch.paused ?? this.stateSnapshot.paused,
+        }
+        const full: VoiceStateMessage = {
+            type: 'state',
+            agent: this.stateSnapshot.agent,
+            user: this.stateSnapshot.user,
+            paused: this.stateSnapshot.paused,
+            offset_ms: this.offsetMs(),
+        }
+        void this.publish(VOICE_TOPIC_STATE, full, false)
+    }
+
+    ended(reason: VoiceEndReason): void {
+        const full: VoiceEndedMessage = {
+            type: 'ended',
+            end_reason: reason,
+            offset_ms: this.offsetMs(),
+        }
+        void this.publish(VOICE_TOPIC_STATE, full, true)
+    }
+
+    currentOffsetMs(): number {
+        return this.offsetMs()
+    }
+
+    currentAgent(): VoiceAgentActivity {
+        return this.stateSnapshot.agent
+    }
+
+    currentUser(): VoiceUserActivity {
+        return this.stateSnapshot.user
+    }
+
+    isPaused(): boolean {
+        return this.stateSnapshot.paused
+    }
+}
