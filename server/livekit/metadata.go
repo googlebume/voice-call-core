@@ -3,26 +3,13 @@ package livekit
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
 	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/todo/sales-trainer/libs/realtimevoice"
 )
 
 const maxAgentDispatchMetadataBytes = 512
-
-var realtimeVoices = [...]string{
-	"alloy",
-	"ash",
-	"ballad",
-	"coral",
-	"echo",
-	"sage",
-	"shimmer",
-	"verse",
-	"marin",
-	"cedar",
-}
 
 type AgentDispatchMetadata struct {
 	SessionID string `json:"session_id"`
@@ -40,7 +27,7 @@ func (m AgentDispatchMetadata) Validate() error {
 	if m.Voice == "" {
 		return fmt.Errorf("%w: voice is required", ddd.ErrValidation)
 	}
-	if !slices.Contains(realtimeVoices[:], m.Voice) {
+	if !realtimevoice.IsValid(m.Voice) {
 		return fmt.Errorf("%w: voice %q is not supported", ddd.ErrValidation, m.Voice)
 	}
 	return nil
