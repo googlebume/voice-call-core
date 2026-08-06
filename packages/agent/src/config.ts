@@ -11,6 +11,7 @@ export interface WorkerConfig {
     idleProcesses: number
     loadThreshold: number
     requestTimeoutMs: number
+    kbLookupTimeoutMs: number
 }
 
 function readRequired(name: string, missing: string[]): string {
@@ -56,6 +57,7 @@ export function loadConfig(): WorkerConfig {
     const idleProcesses = readNumber('AGENT_WORKER_IDLE_PROCESSES', 1, missing)
     const loadThreshold = readNumber('AGENT_WORKER_LOAD_THRESHOLD', 0.75, missing)
     const requestTimeoutMs = readNumber('AGENT_WORKER_REQUEST_TIMEOUT_MS', 10_000, missing)
+    const kbLookupTimeoutMs = readNumber('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS', 1200, missing)
 
     if (voiceOrchUrl !== '') {
         try {
@@ -81,6 +83,10 @@ export function loadConfig(): WorkerConfig {
         missing.push('AGENT_WORKER_HTTP_PORT (must be in [1024, 65535])')
     }
 
+    if (kbLookupTimeoutMs < 400 || kbLookupTimeoutMs > 3000) {
+        missing.push('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS (must be in [400, 3000])')
+    }
+
     if (missing.length > 0) {
         throw new Error(`agent-worker config invalid: missing or invalid ${missing.join(', ')}`)
     }
@@ -98,5 +104,6 @@ export function loadConfig(): WorkerConfig {
         idleProcesses,
         loadThreshold,
         requestTimeoutMs,
+        kbLookupTimeoutMs,
     }
 }

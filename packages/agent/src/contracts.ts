@@ -4,6 +4,7 @@ export const VOICE_TOPIC_CONTROL = 'trainer.control'
 
 export type VoiceTurnSpeaker = 'manager' | 'client'
 export type VoiceEndReason = 'user_hangup' | 'agent_hangup' | 'timeout' | 'error'
+export type VoiceSessionOutcome = '' | 'deal' | 'refusal' | 'timeout'
 export type VoiceAgentActivity = 'connecting' | 'listening' | 'thinking' | 'speaking'
 export type VoiceUserActivity = 'silent' | 'speaking'
 export type VoiceControlAction = 'pause' | 'resume' | 'end'
@@ -28,6 +29,7 @@ export interface VoiceStateMessage {
 export interface VoiceEndedMessage {
     type: 'ended'
     end_reason: VoiceEndReason
+    outcome: VoiceSessionOutcome
     offset_ms: number
 }
 

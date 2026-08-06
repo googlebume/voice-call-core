@@ -5,6 +5,7 @@ import {
     type VoiceAgentActivity,
     type VoiceEndReason,
     type VoiceEndedMessage,
+    type VoiceSessionOutcome,
     type VoiceStateMessage,
     type VoiceTranscriptMessage,
     type VoiceUserActivity,
@@ -79,10 +80,11 @@ export class Publisher {
         void this.publish(VOICE_TOPIC_STATE, full, false)
     }
 
-    ended(reason: VoiceEndReason): void {
+    ended(reason: VoiceEndReason, outcome: VoiceSessionOutcome = ''): void {
         const full: VoiceEndedMessage = {
             type: 'ended',
             end_reason: reason,
+            outcome,
             offset_ms: this.offsetMs(),
         }
         void this.publish(VOICE_TOPIC_STATE, full, true)

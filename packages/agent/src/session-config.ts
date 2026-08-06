@@ -1,5 +1,5 @@
 import type { WorkerConfig } from './config.js'
-import type { VoiceEndReason, VoiceTurnSpeaker } from './contracts.js'
+import type { VoiceEndReason, VoiceSessionOutcome, VoiceTurnSpeaker } from './contracts.js'
 import { log } from './logger.js'
 
 export type GreetingMode = 'agent_first' | 'user_first'
@@ -15,6 +15,15 @@ export interface AgentSessionConfig {
     vadPrefixPaddingMs: number
     durationLimitSeconds: number | null
     greetingMode: GreetingMode
+    kbLookupEnabled: boolean
+    kbLookupMaxCalls: number
+    softMinSeconds: number
+    softMaxSeconds: number
+}
+
+export interface KbLookupResult {
+    fragments: readonly string[]
+    status: 'ok' | 'empty' | 'unavailable'
 }
 
 export type AgentEvent =
@@ -29,7 +38,12 @@ export type AgentEvent =
               offset_ms: number
           }
       }
-    | { event: 'ended'; occurred_at: string; end_reason: VoiceEndReason }
+    | {
+          event: 'ended'
+          occurred_at: string
+          end_reason: VoiceEndReason
+          outcome?: VoiceSessionOutcome
+      }
 
 interface AgentConfigResponseBody {
     session_id: string
@@ -42,6 +56,10 @@ interface AgentConfigResponseBody {
     vad_prefix_padding_ms: number
     duration_limit_seconds: number | null
     greeting_mode: GreetingMode
+    kb_lookup_enabled: boolean
+    kb_lookup_max_calls: number
+    soft_min_seconds: number
+    soft_max_seconds: number
 }
 
 const FETCH_BACKOFF_MS = [200, 600, 1800] as const
@@ -54,6 +72,14 @@ function sleep(ms: number): Promise<void> {
 
 function isGreetingMode(value: unknown): value is GreetingMode {
     return value === 'agent_first' || value === 'user_first'
+}
+
+function readBoolean(value: unknown, fallback: boolean): boolean {
+    return typeof value === 'boolean' ? value : fallback
+}
+
+function readNumberField(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
 function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig {
@@ -95,6 +121,10 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
             typeof record['vad_prefix_padding_ms'] === 'number' ? record['vad_prefix_padding_ms'] : 300,
         duration_limit_seconds: durationLimitSeconds,
         greeting_mode: greetingMode,
+        kb_lookup_enabled: readBoolean(record['kb_lookup_enabled'], false),
+        kb_lookup_max_calls: readNumberField(record['kb_lookup_max_calls'], 4),
+        soft_min_seconds: readNumberField(record['soft_min_seconds'], 240),
+        soft_max_seconds: readNumberField(record['soft_max_seconds'], 480),
     }
 
     return {
@@ -108,6 +138,10 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
         vadPrefixPaddingMs: parsed.vad_prefix_padding_ms,
         durationLimitSeconds: parsed.duration_limit_seconds,
         greetingMode: parsed.greeting_mode,
+        kbLookupEnabled: parsed.kb_lookup_enabled,
+        kbLookupMaxCalls: parsed.kb_lookup_max_calls,
+        softMinSeconds: parsed.soft_min_seconds,
+        softMaxSeconds: parsed.soft_max_seconds,
     }
 }
 
@@ -144,6 +178,7 @@ export async function fetchSessionConfig(
                 prompt_length: config.systemPrompt.length,
                 realtime_model: config.realtimeModel,
                 greeting_mode: config.greetingMode,
+                kb_lookup_enabled: config.kbLookupEnabled,
             })
             return config
         } catch (err) {
@@ -198,5 +233,50 @@ export async function reportEvent(
             event: event.event,
             error: err instanceof Error ? err.message : String(err),
         })
+    }
+}
+
+interface KbLookupResponseBody {
+    fragments?: unknown
+    status?: unknown
+}
+
+export async function lookupKnowledgeBase(
+    cfg: WorkerConfig,
+    sessionId: string,
+    query: string,
+    topK: number,
+): Promise<KbLookupResult> {
+    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/kb-lookup`
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-Internal-Token': cfg.internalToken,
+            },
+            body: JSON.stringify({ query, top_k: topK }),
+            signal: AbortSignal.timeout(cfg.kbLookupTimeoutMs),
+        })
+
+        if (!response.ok) {
+            return { fragments: [], status: 'unavailable' }
+        }
+
+        const body = (await response.json()) as KbLookupResponseBody
+        const status = body.status
+        if (status !== 'ok' && status !== 'empty' && status !== 'unavailable') {
+            return { fragments: [], status: 'unavailable' }
+        }
+
+        const fragmentsRaw = body.fragments
+        const fragments = Array.isArray(fragmentsRaw)
+            ? fragmentsRaw.filter((item): item is string => typeof item === 'string')
+            : []
+
+        return { fragments, status }
+    } catch {
+        return { fragments: [], status: 'unavailable' }
     }
 }

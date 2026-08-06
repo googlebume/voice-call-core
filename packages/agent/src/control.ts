@@ -6,6 +6,7 @@ import {
     isVoiceControlMessage,
     type VoiceControlAction,
     type VoiceEndReason,
+    type VoiceSessionOutcome,
 } from './contracts.js'
 import { log } from './logger.js'
 import type { Publisher } from './publisher.js'
@@ -37,7 +38,9 @@ export class ControlHandler {
     private readonly durationLimitSeconds: number | null
     private readonly onEnded: (reason: VoiceEndReason) => void
     private attached = false
+    private finished = false
     private durationTimer: ReturnType<typeof setTimeout> | null = null
+    private pacingTimer: ReturnType<typeof setInterval> | null = null
 
     constructor(options: ControlHandlerOptions) {
         this.room = options.room
@@ -49,6 +52,40 @@ export class ControlHandler {
         this.ctx = options.ctx
         this.durationLimitSeconds = options.durationLimitSeconds
         this.onEnded = options.onEnded
+    }
+
+    /** Full end flow: publish ended, report backend, leave the LiveKit job. */
+    endSession(reason: VoiceEndReason, outcome: VoiceSessionOutcome = ''): void {
+        if (this.finished) {
+            return
+        }
+        this.finished = true
+        this.clearDurationTimer()
+
+        log.info('ending session', { session_id: this.sessionId, end_reason: reason, outcome })
+
+        this.publisher.ended(reason, outcome)
+        this.onEnded(reason)
+        const endedEvent: {
+            event: 'ended'
+            occurred_at: string
+            end_reason: VoiceEndReason
+            outcome?: VoiceSessionOutcome
+        } = {
+            event: 'ended',
+            occurred_at: new Date().toISOString(),
+            end_reason: reason,
+        }
+        if (outcome !== '') {
+            endedEvent.outcome = outcome
+        }
+        void reportEvent(this.config, this.sessionId, endedEvent).catch((err: unknown) => {
+            log.warn('ended report failed', {
+                session_id: this.sessionId,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
+        this.ctx.shutdown(reason)
     }
 
     attach(): void {
@@ -70,7 +107,7 @@ export class ControlHandler {
                     session_id: this.sessionId,
                     duration_limit_seconds: this.durationLimitSeconds ?? 0,
                 })
-                this.finish('timeout')
+                this.endSession('timeout', 'timeout')
             }, this.durationLimitSeconds * 1000)
         }
     }
@@ -80,6 +117,14 @@ export class ControlHandler {
             clearTimeout(this.durationTimer)
             this.durationTimer = null
         }
+        if (this.pacingTimer !== null) {
+            clearInterval(this.pacingTimer)
+            this.pacingTimer = null
+        }
+    }
+
+    setPacingTimer(timer: ReturnType<typeof setInterval>): void {
+        this.pacingTimer = timer
     }
 
     private onData(payload: Uint8Array, topic: string | undefined): void {
@@ -127,24 +172,7 @@ export class ControlHandler {
         }
 
         if (action === 'end') {
-            this.finish('user_hangup')
+            this.endSession('user_hangup')
         }
-    }
-
-    private finish(reason: VoiceEndReason): void {
-        this.clearDurationTimer()
-        this.publisher.ended(reason)
-        this.onEnded(reason)
-        void reportEvent(this.config, this.sessionId, {
-            event: 'ended',
-            occurred_at: new Date().toISOString(),
-            end_reason: reason,
-        }).catch((err: unknown) => {
-            log.warn('ended report failed', {
-                session_id: this.sessionId,
-                error: err instanceof Error ? err.message : String(err),
-            })
-        })
-        this.ctx.shutdown(reason)
     }
 }
