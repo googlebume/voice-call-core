@@ -1,8 +1,10 @@
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import type { EndCallOutcome } from './end-marker.js'
+import { log } from './logger.js'
 
 export interface EndCallToolOptions {
+    sessionId: string
     onEndCall: (outcome: EndCallOutcome) => void
 }
 
@@ -22,7 +24,18 @@ export function createEndCallTool(
         parameters: z.object({
             outcome: outcomeSchema.describe('Why the call ends: deal, refusal, or timeout.'),
         }),
-        execute: async ({ outcome }) => {
+        execute: async ({ outcome }, { ctx }) => {
+            // The model calls this in the same turn as its farewell, so that farewell
+            // is still playing right now. Hanging up here would cut the client off
+            // mid-word; wait for this turn's audio to finish first.
+            try {
+                await ctx.waitForPlayout()
+            } catch (err) {
+                log.warn('waiting for the farewell playout failed, ending anyway', {
+                    session_id: options.sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
             options.onEndCall(outcome)
             return 'ok'
         },
