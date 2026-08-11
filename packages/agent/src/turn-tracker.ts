@@ -11,6 +11,10 @@ export class TurnTracker {
     private managerDraftIndex: number | null = null
     private paused = false
     private hangupRequested = false
+    // A turn is reported once its text is final - by then the speaker has already
+    // stopped talking. Stamping "now" would put the timecode at the end of the
+    // reply, so the start is captured when the speech begins and consumed here.
+    private readonly speechStartMs = new Map<VoiceTurnSpeaker, number>()
     private readonly publisher: Publisher
     private readonly config: WorkerConfig
     private readonly sessionId: string
@@ -36,6 +40,29 @@ export class TurnTracker {
         return this.paused
     }
 
+    /**
+     * Marks the moment a speaker started talking. Only the first mark of an
+     * unreported turn counts, so a reply split into several VAD segments keeps
+     * the timecode of its opening word.
+     */
+    markSpeechStart(speaker: VoiceTurnSpeaker): void {
+        if (this.paused && speaker === 'manager') {
+            return
+        }
+        if (this.speechStartMs.has(speaker)) {
+            return
+        }
+        this.speechStartMs.set(speaker, this.publisher.currentOffsetMs())
+    }
+
+    private takeSpeechStart(speaker: VoiceTurnSpeaker): number {
+        const started = this.speechStartMs.get(speaker)
+        this.speechStartMs.delete(speaker)
+        // No mark means the text arrived before the audio did (the agent is a
+        // typical case), and "now" is then the start of the reply.
+        return started ?? this.publisher.currentOffsetMs()
+    }
+
     private isBlank(text: string): boolean {
         return text.trim() === ''
     }
@@ -51,6 +78,9 @@ export class TurnTracker {
         if (this.managerDraftIndex === null) {
             this.managerDraftIndex = this.nextIndex
             this.nextIndex += 1
+            // Fallback when no VAD transition was seen: the first transcript chunk
+            // is still far closer to the start than the final one.
+            this.markSpeechStart('manager')
         }
 
         const turnIndex = this.managerDraftIndex
@@ -126,7 +156,7 @@ export class TurnTracker {
                 turn_index: turnIndex,
                 speaker,
                 text,
-                offset_ms: this.publisher.currentOffsetMs(),
+                offset_ms: this.takeSpeechStart(speaker),
             },
         }).catch((err: unknown) => {
             log.warn('turn report failed', {
