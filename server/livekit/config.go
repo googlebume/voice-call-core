@@ -11,13 +11,18 @@ import (
 )
 
 type Config struct {
-	URL                 string
-	APIKey              string
-	APISecret           string
-	AgentName           string
-	TokenTTL            time.Duration
-	RoomEmptyTimeout    time.Duration
-	RoomMaxParticipants uint32
+	URL                  string
+	APIKey               string
+	APISecret            string
+	AgentName            string
+	TokenTTL             time.Duration
+	RoomEmptyTimeout     time.Duration
+	RoomMaxParticipants  uint32
+	EgressEnabled        bool
+	EgressAPIURL         string
+	EgressRequestTimeout time.Duration
+	EgressTokenTTL       time.Duration
+	WebhookEnabled       bool
 }
 
 func Load() (Config, error) {
@@ -27,13 +32,22 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		URL:                 config.GetEnv("LIVEKIT_URL", ""),
-		APIKey:              config.GetEnv("LIVEKIT_API_KEY", ""),
-		APISecret:           config.GetEnv("LIVEKIT_API_SECRET", ""),
-		AgentName:           config.GetEnv("LIVEKIT_AGENT_NAME", "sales-trainer-client"),
-		TokenTTL:            config.GetDuration("LIVEKIT_TOKEN_TTL", 30*time.Minute),
-		RoomEmptyTimeout:    config.GetDuration("LIVEKIT_ROOM_EMPTY_TIMEOUT", 60*time.Second),
-		RoomMaxParticipants: uint32(maxParticipants),
+		URL:                  config.GetEnv("LIVEKIT_URL", ""),
+		APIKey:               config.GetEnv("LIVEKIT_API_KEY", ""),
+		APISecret:            config.GetEnv("LIVEKIT_API_SECRET", ""),
+		AgentName:            config.GetEnv("LIVEKIT_AGENT_NAME", "sales-trainer-client"),
+		TokenTTL:             config.GetDuration("LIVEKIT_TOKEN_TTL", 30*time.Minute),
+		RoomEmptyTimeout:     config.GetDuration("LIVEKIT_ROOM_EMPTY_TIMEOUT", 60*time.Second),
+		RoomMaxParticipants:  uint32(maxParticipants),
+		EgressEnabled:        config.GetBool("LIVEKIT_EGRESS_ENABLED", false),
+		EgressAPIURL:         config.GetEnv("LIVEKIT_EGRESS_API_URL", ""),
+		EgressRequestTimeout: config.GetDuration("LIVEKIT_EGRESS_REQUEST_TIMEOUT", 10*time.Second),
+		EgressTokenTTL:       config.GetDuration("LIVEKIT_EGRESS_TOKEN_TTL", 10*time.Minute),
+		WebhookEnabled:       config.GetBool("LIVEKIT_WEBHOOK_ENABLED", false),
+	}
+
+	if cfg.EgressAPIURL == "" {
+		cfg.EgressAPIURL = httpFromWebSocketURL(cfg.URL)
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -75,5 +89,37 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: LIVEKIT_ROOM_MAX_PARTICIPANTS must be between 2 and 10", ddd.ErrValidation)
 	}
 
+	if c.EgressEnabled {
+		egressURL, err := url.Parse(c.EgressAPIURL)
+		if err != nil {
+			return fmt.Errorf("%w: LIVEKIT_EGRESS_API_URL is invalid: %v", ddd.ErrValidation, err)
+		}
+		if egressURL.Scheme != "http" && egressURL.Scheme != "https" {
+			return fmt.Errorf("%w: LIVEKIT_EGRESS_API_URL must use http:// or https:// scheme", ddd.ErrValidation)
+		}
+		if c.EgressRequestTimeout < time.Second || c.EgressRequestTimeout > time.Minute {
+			return fmt.Errorf("%w: LIVEKIT_EGRESS_REQUEST_TIMEOUT must be between 1s and 1m", ddd.ErrValidation)
+		}
+		if c.EgressTokenTTL < time.Minute || c.EgressTokenTTL > time.Hour {
+			return fmt.Errorf("%w: LIVEKIT_EGRESS_TOKEN_TTL must be between 1m and 1h", ddd.ErrValidation)
+		}
+	}
+
 	return nil
+}
+
+func httpFromWebSocketURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	switch parsed.Scheme {
+	case "ws":
+		parsed.Scheme = "http"
+	case "wss":
+		parsed.Scheme = "https"
+	default:
+		return ""
+	}
+	return strings.TrimSuffix(parsed.String(), "/")
 }
