@@ -16,7 +16,7 @@ const encoder = new TextEncoder()
 
 export class Publisher {
     private readonly room: Room
-    private readonly startedAtMs: number
+    private startedAtMs: number
     private readonly sessionId: string
     private stateSnapshot: Omit<VoiceStateMessage, 'type' | 'offset_ms'> = {
         agent: 'connecting',
@@ -28,6 +28,16 @@ export class Publisher {
         this.room = room
         this.startedAtMs = startedAtMs
         this.sessionId = sessionId
+    }
+
+    /**
+     * Re-anchors the transcript clock to the moment audio starts flowing. The
+     * publisher is built before `session.start()` and `ctx.connect()`, and those
+     * two take a second or two - counted from there, every timecode lands that far
+     * past the start of its reply in the recording.
+     */
+    markMediaStart(): void {
+        this.startedAtMs = Date.now()
     }
 
     private offsetMs(): number {
