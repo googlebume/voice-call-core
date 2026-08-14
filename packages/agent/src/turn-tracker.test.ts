@@ -99,10 +99,56 @@ describe('TurnTracker timecodes', () => {
         tracker.markSpeechStart('manager')
         publisher.offsetMs = 4_000
         tracker.onManagerText('перша', true)
+        publisher.offsetMs = 4_200
+        tracker.markSpeechEnd('manager')
 
         publisher.offsetMs = 9_000
         tracker.markSpeechStart('manager')
         publisher.offsetMs = 12_000
+        tracker.onManagerText('друга', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([1_000, 9_000])
+    })
+
+    test('does not reuse a stale speech-start mark after silence between finalized turns', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 1_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 4_000
+        tracker.onManagerText('перша', true)
+        publisher.offsetMs = 4_200
+        tracker.markSpeechEnd('manager')
+
+        publisher.offsetMs = 9_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 12_000
+        tracker.onManagerText('друга', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([1_000, 9_000])
+    })
+
+    test('keeps the speech-start mark when VAD ends before the next final arrives', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 1_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 4_000
+        tracker.onManagerText('перша', true)
+        publisher.offsetMs = 4_200
+        tracker.markSpeechEnd('manager')
+
+        publisher.offsetMs = 9_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 12_000
+        tracker.markSpeechEnd('manager')
+        publisher.offsetMs = 12_200
         tracker.onManagerText('друга', true)
 
         await flush()
@@ -137,5 +183,220 @@ describe('TurnTracker timecodes', () => {
         await flush()
 
         expect(reported[0]?.offset_ms).toBe(2_000)
+    })
+
+    test('a pause in the middle of a reply gives the resumed fragment its own timecode', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 2_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 2_400
+        tracker.onManagerText('я хотів би', false)
+        tracker.setPaused(true)
+        publisher.offsetMs = 3_000
+        tracker.onManagerText('я хотів би уточнити', true)
+        publisher.offsetMs = 9_000
+        tracker.setPaused(false)
+        publisher.offsetMs = 9_200
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 9_400
+        tracker.onManagerText('уточнити ціну', false)
+        publisher.offsetMs = 12_000
+        tracker.onManagerText('уточнити ціну', true)
+
+        await flush()
+
+        expect(reported).toHaveLength(1)
+        expect(reported[0]?.offset_ms).toBe(9_200)
+    })
+
+    test('a pause without an open draft does not break the next timecode', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 1_000
+        tracker.markSpeechStart('manager')
+        tracker.setPaused(true)
+        publisher.offsetMs = 5_000
+        tracker.setPaused(false)
+        publisher.offsetMs = 6_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 8_000
+        tracker.onManagerText('після паузи', true)
+
+        await flush()
+
+        expect(reported[0]?.offset_ms).toBe(6_000)
+    })
+
+    test('a repeated pause does not discard the mark taken after the first one', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        tracker.setPaused(true)
+        publisher.offsetMs = 4_000
+        tracker.markSpeechStart('client')
+        tracker.setPaused(true)
+        publisher.offsetMs = 7_000
+        tracker.onClientText('я слухаю')
+
+        await flush()
+
+        expect(reported[0]?.offset_ms).toBe(4_000)
+    })
+
+    test('every fragment of one utterance carries the timecode that utterance began at', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 41_781
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 46_800
+        tracker.onManagerText('я хочу, щоб ми зробили попередній крок', true)
+        publisher.offsetMs = 50_570
+        tracker.onManagerText('і паралельно узгодили принцип', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([41_781, 41_781])
+    })
+
+    test('every fragment of one agent utterance carries the same timecode', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 464_272
+        tracker.markSpeechStart('client')
+        publisher.offsetMs = 470_500
+        tracker.onClientText('добре, давайте я коротко порівняю')
+        publisher.offsetMs = 511_822
+        tracker.onClientText('для нашого розміру ваша пропозиція виглядає так')
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([464_272, 464_272])
+    })
+
+    test('a fragment delivered after VAD closed still belongs to the utterance it was spoken in', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 1_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 4_000
+        tracker.onManagerText('перша', true)
+        publisher.offsetMs = 4_200
+        tracker.markSpeechEnd('manager')
+        publisher.offsetMs = 4_600
+        tracker.onManagerText('хвіст тієї самої фрази', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([1_000, 1_000])
+    })
+
+    test('a late final keeps its own utterance start, not the one that began meanwhile', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 794
+        tracker.markSpeechStart('client')
+        publisher.offsetMs = 1_500
+        tracker.onClientText('Алло.')
+        publisher.offsetMs = 1_800
+        tracker.markSpeechEnd('client')
+
+        publisher.offsetMs = 7_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 9_800
+        tracker.markSpeechEnd('manager')
+        publisher.offsetMs = 10_443
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 10_600
+        tracker.onManagerText('перша частина', true)
+        publisher.offsetMs = 13_000
+        tracker.onManagerText('друга частина', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([794, 7_000, 10_443])
+    })
+
+    test('a queued utterance start is not consumed while its own fragments keep arriving', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 2_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 5_000
+        tracker.onManagerText('перший фрагмент', true)
+        publisher.offsetMs = 7_000
+        tracker.onManagerText('другий фрагмент', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([2_000, 2_000])
+    })
+
+    test('the manager turn after a pause follows the client turn spoken during it', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 2_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 2_500
+        tracker.onManagerText('я хотів', false)
+        tracker.setPaused(true)
+        publisher.offsetMs = 4_000
+        tracker.markSpeechStart('client')
+        publisher.offsetMs = 5_000
+        tracker.onClientText('перепрошую')
+        publisher.offsetMs = 9_000
+        tracker.setPaused(false)
+        publisher.offsetMs = 9_500
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 9_800
+        tracker.onManagerText('продовжую', false)
+        publisher.offsetMs = 12_000
+        tracker.onManagerText('продовжую думку', true)
+
+        await flush()
+
+        expect(reported.map((turn) => turn.speaker)).toEqual(['client', 'manager'])
+        expect(reported[0]?.turn_index).toBeLessThan(reported[1]?.turn_index ?? -1)
+        expect(reported[1]?.offset_ms).toBe(9_500)
+    })
+
+    test('keeps the interrupted client start when the manager barges in before the item is added', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 1_000
+        tracker.markSpeechStart('client')
+        publisher.offsetMs = 2_500
+        tracker.markSpeechStart('manager')
+        tracker.markSpeechEnd('client')
+        publisher.offsetMs = 4_000
+        tracker.onClientText('я хотів сказати більше')
+        tracker.onManagerText('зачекайте', true)
+
+        await flush()
+
+        const client = reported.find((turn) => turn.speaker === 'client')
+        expect(client?.offset_ms).toBe(1_000)
+    })
+
+    test('a replica with no speaking mark at all falls back to its arrival, never to a guess', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 3_400
+        tracker.onClientText('так')
+
+        await flush()
+
+        const client = reported.find((turn) => turn.speaker === 'client')
+        expect(client?.offset_ms).toBe(3_400)
     })
 })

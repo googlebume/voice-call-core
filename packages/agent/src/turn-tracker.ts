@@ -6,15 +6,24 @@ import { log, truncateText } from './logger.js'
 import type { Publisher } from './publisher.js'
 import { reportEvent } from './session-config.js'
 
+interface UtteranceStart {
+    atMs: number
+    reported: boolean
+}
+
 export class TurnTracker {
     private nextIndex = 0
     private managerDraftIndex: number | null = null
     private paused = false
     private hangupRequested = false
-    // A turn is reported once its text is final - by then the speaker has already
-    // stopped talking. Stamping "now" would put the timecode at the end of the
-    // reply, so the start is captured when the speech begins and consumed here.
-    private readonly speechStartMs = new Map<VoiceTurnSpeaker, number>()
+    private readonly speaking = new Set<VoiceTurnSpeaker>()
+    // The STT delivers a final well after the words were said, so a speaker can
+    // already be into their next utterance by the time the previous one is
+    // reported. One slot per speaker used to let that newer start overwrite the
+    // pending one, which handed the earlier replica the later timecode and left
+    // its audio inside the previous speaker's window. Starts are queued instead
+    // and each final takes the oldest one that has not been reported yet.
+    private readonly utteranceStarts = new Map<VoiceTurnSpeaker, UtteranceStart[]>()
     private readonly publisher: Publisher
     private readonly config: WorkerConfig
     private readonly sessionId: string
@@ -33,7 +42,16 @@ export class TurnTracker {
     }
 
     setPaused(paused: boolean): void {
+        if (paused && !this.paused) {
+            this.discardManagerDraft()
+        }
         this.paused = paused
+    }
+
+    private discardManagerDraft(): void {
+        this.managerDraftIndex = null
+        this.speaking.delete('manager')
+        this.utteranceStarts.delete('manager')
     }
 
     isPaused(): boolean {
@@ -41,26 +59,57 @@ export class TurnTracker {
     }
 
     /**
-     * Marks the moment a speaker started talking. Only the first mark of an
-     * unreported turn counts, so a reply split into several VAD segments keeps
-     * the timecode of its opening word.
+     * Opens an utterance at the moment VAD heard the speaker start. A speaker who
+     * never stopped is still inside the same utterance, so the opening timecode
+     * stands until they fall silent and start again.
      */
     markSpeechStart(speaker: VoiceTurnSpeaker): void {
         if (this.paused && speaker === 'manager') {
             return
         }
-        if (this.speechStartMs.has(speaker)) {
+        if (this.speaking.has(speaker)) {
             return
         }
-        this.speechStartMs.set(speaker, this.publisher.currentOffsetMs())
+        this.speaking.add(speaker)
+        this.startsFor(speaker).push({ atMs: this.publisher.currentOffsetMs(), reported: false })
     }
 
-    private takeSpeechStart(speaker: VoiceTurnSpeaker): number {
-        const started = this.speechStartMs.get(speaker)
-        this.speechStartMs.delete(speaker)
-        // No mark means the text arrived before the audio did (the agent is a
-        // typical case), and "now" is then the start of the reply.
-        return started ?? this.publisher.currentOffsetMs()
+    /**
+     * Closes the utterance. The opening is kept on purpose: VAD regularly falls
+     * silent before the STT delivers the final text, and that late fragment still
+     * belongs to the utterance that just ended.
+     */
+    markSpeechEnd(speaker: VoiceTurnSpeaker): void {
+        this.speaking.delete(speaker)
+    }
+
+    private startsFor(speaker: VoiceTurnSpeaker): UtteranceStart[] {
+        const existing = this.utteranceStarts.get(speaker)
+        if (existing !== undefined) {
+            return existing
+        }
+        const created: UtteranceStart[] = []
+        this.utteranceStarts.set(speaker, created)
+        return created
+    }
+
+    private takeTurnStartMs(speaker: VoiceTurnSpeaker): number {
+        const starts = this.startsFor(speaker)
+        // Drop an utterance only once a newer one exists: while it is the only one
+        // pending, every fragment the STT splits out of it keeps sharing its start.
+        while (starts.length > 1 && starts[0]?.reported === true) {
+            starts.shift()
+        }
+
+        const current = starts[0]
+        if (current === undefined) {
+            // No VAD transition was ever seen: the text arrived before the audio
+            // did, and "now" is then the closest thing to its start.
+            return this.publisher.currentOffsetMs()
+        }
+
+        current.reported = true
+        return current.atMs
     }
 
     private isBlank(text: string): boolean {
@@ -80,7 +129,10 @@ export class TurnTracker {
             this.nextIndex += 1
             // Fallback when no VAD transition was seen: the first transcript chunk
             // is still far closer to the start than the final one.
-            this.markSpeechStart('manager')
+            const starts = this.startsFor('manager')
+            if (starts.length === 0) {
+                starts.push({ atMs: this.publisher.currentOffsetMs(), reported: false })
+            }
         }
 
         const turnIndex = this.managerDraftIndex
@@ -149,6 +201,8 @@ export class TurnTracker {
     }
 
     private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string): void {
+        const offsetMs = this.takeTurnStartMs(speaker)
+
         void reportEvent(this.config, this.sessionId, {
             event: 'turn',
             occurred_at: new Date().toISOString(),
@@ -156,7 +210,7 @@ export class TurnTracker {
                 turn_index: turnIndex,
                 speaker,
                 text,
-                offset_ms: this.takeSpeechStart(speaker),
+                offset_ms: offsetMs,
             },
         }).catch((err: unknown) => {
             log.warn('turn report failed', {
