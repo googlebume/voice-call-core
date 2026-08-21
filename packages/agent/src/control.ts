@@ -23,7 +23,11 @@ export interface ControlHandlerOptions {
     config: WorkerConfig
     sessionId: string
     ctx: JobContext
-    durationLimitSeconds: number | null
+    /**
+     * Absolute ceiling for the call, not its planned length: a course call is meant to run past
+     * the plan while the client lands it, and only this backstop may cut the audio.
+     */
+    hardStopSeconds: number | null
     onEnded: (reason: VoiceEndReason) => void
 }
 
@@ -35,12 +39,13 @@ export class ControlHandler {
     private readonly config: WorkerConfig
     private readonly sessionId: string
     private readonly ctx: JobContext
-    private readonly durationLimitSeconds: number | null
+    private readonly hardStopSeconds: number | null
     private readonly onEnded: (reason: VoiceEndReason) => void
     private attached = false
     private finished = false
     private durationTimer: ReturnType<typeof setTimeout> | null = null
     private pacingTimer: ReturnType<typeof setInterval> | null = null
+    private closingTimer: ReturnType<typeof setInterval> | null = null
 
     constructor(options: ControlHandlerOptions) {
         this.room = options.room
@@ -50,7 +55,7 @@ export class ControlHandler {
         this.config = options.config
         this.sessionId = options.sessionId
         this.ctx = options.ctx
-        this.durationLimitSeconds = options.durationLimitSeconds
+        this.hardStopSeconds = options.hardStopSeconds
         this.onEnded = options.onEnded
     }
 
@@ -101,14 +106,14 @@ export class ControlHandler {
             },
         )
 
-        if (this.durationLimitSeconds !== null && this.durationLimitSeconds > 0) {
+        if (this.hardStopSeconds !== null && this.hardStopSeconds > 0) {
             this.durationTimer = setTimeout(() => {
-                log.info('duration limit reached', {
+                log.info('hard stop reached', {
                     session_id: this.sessionId,
-                    duration_limit_seconds: this.durationLimitSeconds ?? 0,
+                    hard_stop_seconds: this.hardStopSeconds ?? 0,
                 })
                 this.endSession('timeout', 'timeout')
-            }, this.durationLimitSeconds * 1000)
+            }, this.hardStopSeconds * 1000)
         }
     }
 
@@ -121,10 +126,18 @@ export class ControlHandler {
             clearInterval(this.pacingTimer)
             this.pacingTimer = null
         }
+        if (this.closingTimer !== null) {
+            clearInterval(this.closingTimer)
+            this.closingTimer = null
+        }
     }
 
     setPacingTimer(timer: ReturnType<typeof setInterval>): void {
         this.pacingTimer = timer
+    }
+
+    setClosingTimer(timer: ReturnType<typeof setInterval>): void {
+        this.closingTimer = timer
     }
 
     private onData(payload: Uint8Array, topic: string | undefined): void {

@@ -2,18 +2,42 @@ import { llm, voice } from '@livekit/agents'
 import { log } from './logger.js'
 import type { PacingPhase } from './pacing.js'
 
-export type NudgeTrigger = 'repetition' | 'pressure' | 'decision' | 'wrapup'
+export type NudgeTrigger = 'repetition' | 'question_variety' | 'pressure' | 'decision' | 'wrapup'
 
-const NUDGE_TEXTS: Record<NudgeTrigger, string> = {
-    repetition:
+/**
+ * Several wordings per trigger, rotated: a nudge repeated verbatim is itself a phrase the model
+ * starts echoing, which is exactly the sameness these nudges exist to break.
+ */
+const NUDGE_TEXTS: Record<NudgeTrigger, readonly string[]> = {
+    repetition: [
         'Ти щойно повторив свою попередню репліку майже дослівно. Скажи це інакше: інші слова, коротше, зміни градус.',
-    pressure: 'Розвідка закінчена. Переходь до свого заперечення з картки, по одному за раз.',
-    decision: 'Час зводити до конкретики: що саме буде далі, хто що робить.',
-    wrapup: 'Розмова затягується. Доведи її до одного з фіналів і заверши дзвінок, як описано в інструкції.',
+        'Це вже звучало майже тими самими словами. Переформулюй з нуля і не повторюй свою попередню репліку.',
+        'Ти ходиш по колу. Візьми ту саму думку, але іншими словами і з іншого боку.',
+    ],
+    // Never phrase these as "ask something new": the difficulty level may forbid questions
+    // altogether, and a nudge that demands one overrides the admin's setting.
+    question_variety: [
+        'Це питання ти в цій розмові вже ставив. Не повторюй його - або скажи це інакше, або взагалі не питай.',
+        'Ти ходиш по тих самих питаннях. Прибери повтор: те саме можна сказати твердженням.',
+        'Такий самий закид уже звучав. Не повторюй його дослівно.',
+    ],
+    pressure: ['Розвідка закінчена. Переходь до свого заперечення з картки, по одному за раз.'],
+    decision: ['Час зводити до конкретики: що саме буде далі, хто що робить.'],
+    wrapup: [
+        'Розмова затягується. Доведи її до одного з фіналів і заверши дзвінок, як описано в інструкції.',
+    ],
 }
 
 const MIN_INTERVAL_MS = 45_000
 const MAX_NUDGES = 6
+
+/**
+ * Variety nudges keep their own budget instead of drawing on MAX_NUDGES: a chatty client can
+ * repeat itself many times, and letting that starve the pacing nudges would cost the call its
+ * wrap-up - the one nudge that actually ends the session.
+ */
+const VARIETY_TRIGGERS: ReadonlySet<NudgeTrigger> = new Set(['repetition', 'question_variety'])
+const MAX_VARIETY_NUDGES = 4
 
 export function pacingPhaseToNudge(phase: PacingPhase): NudgeTrigger | null {
     if (phase === 'pressure') {
@@ -72,33 +96,51 @@ export function createNudgeDeliverer(
 export class Nudger {
     private lastNudgeAtMs = 0
     private nudgeCount = 0
+    private varietyCount = 0
     private lastTrigger: NudgeTrigger | null = null
+    private readonly sent = new Map<NudgeTrigger, number>()
     private readonly deliver: (text: string) => Promise<void>
+    private readonly now: () => number
 
-    constructor(deliver: (text: string) => Promise<void>) {
+    constructor(deliver: (text: string) => Promise<void>, now: () => number = Date.now) {
         this.deliver = deliver
+        this.now = now
     }
 
     nudge(trigger: NudgeTrigger): void {
         if (trigger === 'wrapup' && this.lastTrigger === 'wrapup') {
             return
         }
-        const now = Date.now()
+        const now = this.now()
         if (now - this.lastNudgeAtMs < MIN_INTERVAL_MS) {
             return
         }
-        if (this.nudgeCount >= MAX_NUDGES) {
+        const isVariety = VARIETY_TRIGGERS.has(trigger)
+        if (isVariety ? this.varietyCount >= MAX_VARIETY_NUDGES : this.nudgeCount >= MAX_NUDGES) {
             return
         }
 
         this.lastNudgeAtMs = now
-        this.nudgeCount += 1
         this.lastTrigger = trigger
-        void this.deliver(NUDGE_TEXTS[trigger]).catch((err: unknown) => {
+        if (isVariety) {
+            this.varietyCount += 1
+        } else {
+            this.nudgeCount += 1
+        }
+
+        void this.deliver(this.nextText(trigger)).catch((err: unknown) => {
             log.warn('nudge delivery rejected', {
                 trigger,
                 error: err instanceof Error ? err.message : String(err),
             })
         })
+    }
+
+    /** Walks the trigger's wordings in order, wrapping around once they run out. */
+    private nextText(trigger: NudgeTrigger): string {
+        const variants = NUDGE_TEXTS[trigger]
+        const index = this.sent.get(trigger) ?? 0
+        this.sent.set(trigger, index + 1)
+        return variants[index % variants.length] ?? variants[0] ?? ''
     }
 }

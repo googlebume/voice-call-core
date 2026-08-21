@@ -19,6 +19,10 @@ export interface AgentSessionConfig {
     kbLookupMaxCalls: number
     softMinSeconds: number
     softMaxSeconds: number
+    /** When the client must start closing a course call; 0 for free training. */
+    wrapUpAfterSeconds: number
+    /** Absolute ceiling for the call. */
+    hardStopSeconds: number
 }
 
 export interface KbLookupResult {
@@ -60,9 +64,15 @@ interface AgentConfigResponseBody {
     kb_lookup_max_calls: number
     soft_min_seconds: number
     soft_max_seconds: number
+    wrap_up_after_seconds: number
+    hard_stop_seconds: number
 }
 
-const FETCH_BACKOFF_MS = [200, 600, 1800] as const
+// The learner is already staring at a connecting call by the time we get here, so it is worth
+// waiting out a voice-orchestrator restart or a brief network hiccup: giving up drops the call
+// with end_reason=error, which reads as "the conversation ended the moment it started". The
+// total stays under the greeting wait window, so a doomed job still fails fast enough.
+const FETCH_BACKOFF_MS = [200, 600, 1800, 3000, 4000] as const
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -125,6 +135,13 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
         kb_lookup_max_calls: readNumberField(record['kb_lookup_max_calls'], 4),
         soft_min_seconds: readNumberField(record['soft_min_seconds'], 240),
         soft_max_seconds: readNumberField(record['soft_max_seconds'], 480),
+        // An orchestrator that does not know these yet leaves the old behaviour in place: no
+        // forced closing, and the call cut at its duration limit.
+        wrap_up_after_seconds: readNumberField(record['wrap_up_after_seconds'], 0),
+        hard_stop_seconds: readNumberField(
+            record['hard_stop_seconds'],
+            durationLimitSeconds ?? 0,
+        ),
     }
 
     return {
@@ -142,6 +159,8 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
         kbLookupMaxCalls: parsed.kb_lookup_max_calls,
         softMinSeconds: parsed.soft_min_seconds,
         softMaxSeconds: parsed.soft_max_seconds,
+        wrapUpAfterSeconds: parsed.wrap_up_after_seconds,
+        hardStopSeconds: parsed.hard_stop_seconds,
     }
 }
 
