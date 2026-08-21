@@ -79,6 +79,26 @@ describe('ManagerPresence', () => {
         expect(clock.pending()).toBe(1)
     })
 
+    // The grace timer can fire after a reconnect has already put the manager back - ending then
+    // is the "call died right after I joined" report, especially when sessions are restarted fast.
+    test('a grace timer that fires while the manager is already back does nothing', () => {
+        const clock = fakeClock()
+        const onAbsent = mock()
+        let present = false
+        const presence = new ManagerPresence({
+            graceMs: 25_000,
+            onAbsent,
+            isManagerPresent: () => present,
+            ...clock,
+        })
+
+        presence.left()
+        present = true
+        clock.run()
+
+        expect(onAbsent).not.toHaveBeenCalled()
+    })
+
     test('a call that ended for other reasons is not ended again', () => {
         const clock = fakeClock()
         const onAbsent = mock()
@@ -148,6 +168,21 @@ describe('managerPresenceHandlers', () => {
         clock.run()
 
         expect(onAbsent).toHaveBeenCalledTimes(1)
+    })
+
+    // Reconnect / rapid re-start: the old participant's disconnect arrives after the new one is
+    // already in remoteParticipants. Opening a grace window then ends a live call.
+    test('a stale disconnect is ignored when a manager is already in the room', () => {
+        const clock = fakeClock()
+        const onAbsent = mock()
+        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const handlers = managerPresenceHandlers(presence, { hasManager: () => true })
+
+        handlers.onParticipantDisconnected(STANDARD)
+        clock.run()
+
+        expect(onAbsent).not.toHaveBeenCalled()
+        expect(presence.waiting).toBe(false)
     })
 
     // The agent leaves the room at the end of every call, and the recorder comes and goes with

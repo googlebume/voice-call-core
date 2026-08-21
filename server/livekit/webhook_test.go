@@ -23,8 +23,8 @@ func testWebhookConfig() Config {
 		AgentName:            "sales-trainer-client",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
-		RoomDepartureTimeout: 40 * time.Second,
-		RoomMaxParticipants:  2,
+		RoomDepartureTimeout: 60 * time.Second,
+		RoomMaxParticipants:  3,
 		WebhookEnabled:       true,
 	}
 }

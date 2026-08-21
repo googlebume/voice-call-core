@@ -21,8 +21,8 @@ func testIssuerConfig() Config {
 		AgentName:            "sales-trainer-client",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
-		RoomDepartureTimeout: 40 * time.Second,
-		RoomMaxParticipants:  2,
+		RoomDepartureTimeout: 60 * time.Second,
+		RoomMaxParticipants:  3,
 	}
 }
 
@@ -160,11 +160,11 @@ func TestIssuerIssueEmbedsAgentDispatch(t *testing.T) {
 	}
 	// LiveKit's own default is 20s, which deletes the room while a reloading browser is still on
 	// its way back and takes the agent - and the call - down with it.
-	if roomCfg.DepartureTimeout != 40 {
-		t.Fatalf("DepartureTimeout = %d, want 40", roomCfg.DepartureTimeout)
+	if roomCfg.DepartureTimeout != 60 {
+		t.Fatalf("DepartureTimeout = %d, want 60", roomCfg.DepartureTimeout)
 	}
-	if roomCfg.MaxParticipants != 2 {
-		t.Fatalf("MaxParticipants = %d, want 2", roomCfg.MaxParticipants)
+	if roomCfg.MaxParticipants != 3 {
+		t.Fatalf("MaxParticipants = %d, want 3", roomCfg.MaxParticipants)
 	}
 }
 

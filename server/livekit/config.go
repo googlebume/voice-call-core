@@ -24,6 +24,9 @@ type Config struct {
 	// (apps/agent-worker/src/main.ts, MANAGER_ABSENCE_GRACE_MS), which is what decides that a
 	// manager is gone for good.
 	RoomDepartureTimeout time.Duration
+	// RoomMaxParticipants must fit the manager, the voice agent, and the egress recorder that joins
+	// as kind=EGRESS when recording is on. A ceiling of 2 rejected that third join (or worse,
+	// bounced the manager) the moment the session reported "started" and kicked off egress.
 	RoomMaxParticipants  uint32
 	EgressEnabled        bool
 	EgressAPIURL         string
@@ -33,7 +36,7 @@ type Config struct {
 }
 
 func Load() (Config, error) {
-	maxParticipants := config.GetInt("LIVEKIT_ROOM_MAX_PARTICIPANTS", 2)
+	maxParticipants := config.GetInt("LIVEKIT_ROOM_MAX_PARTICIPANTS", 3)
 	if maxParticipants < 0 {
 		maxParticipants = 0
 	}
@@ -45,7 +48,7 @@ func Load() (Config, error) {
 		AgentName:            config.GetEnv("LIVEKIT_AGENT_NAME", "sales-trainer-client"),
 		TokenTTL:             config.GetDuration("LIVEKIT_TOKEN_TTL", 30*time.Minute),
 		RoomEmptyTimeout:     config.GetDuration("LIVEKIT_ROOM_EMPTY_TIMEOUT", 60*time.Second),
-		RoomDepartureTimeout: config.GetDuration("LIVEKIT_ROOM_DEPARTURE_TIMEOUT", 40*time.Second),
+		RoomDepartureTimeout: config.GetDuration("LIVEKIT_ROOM_DEPARTURE_TIMEOUT", 60*time.Second),
 		RoomMaxParticipants:  uint32(maxParticipants),
 		EgressEnabled:        config.GetBool("LIVEKIT_EGRESS_ENABLED", false),
 		EgressAPIURL:         config.GetEnv("LIVEKIT_EGRESS_API_URL", ""),
@@ -93,8 +96,8 @@ func (c Config) Validate() error {
 	if c.TokenTTL < time.Minute || c.TokenTTL > 6*time.Hour {
 		return fmt.Errorf("%w: LIVEKIT_TOKEN_TTL must be between 1m and 6h", ddd.ErrValidation)
 	}
-	if c.RoomMaxParticipants < 2 || c.RoomMaxParticipants > 10 {
-		return fmt.Errorf("%w: LIVEKIT_ROOM_MAX_PARTICIPANTS must be between 2 and 10", ddd.ErrValidation)
+	if c.RoomMaxParticipants < 3 || c.RoomMaxParticipants > 10 {
+		return fmt.Errorf("%w: LIVEKIT_ROOM_MAX_PARTICIPANTS must be between 3 and 10", ddd.ErrValidation)
 	}
 	if c.RoomDepartureTimeout < 30*time.Second || c.RoomDepartureTimeout > 5*time.Minute {
 		return fmt.Errorf("%w: LIVEKIT_ROOM_DEPARTURE_TIMEOUT must be between 30s and 5m", ddd.ErrValidation)

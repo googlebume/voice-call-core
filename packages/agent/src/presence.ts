@@ -7,6 +7,12 @@
  * this is what replaces it: leaving opens a grace window, coming back closes it, and only a manager
  * who never returns ends the call.
  *
+ * LiveKit can also deliver the *old* participant's disconnect after the reconnected one is already
+ * in the room (and the same race shows up when the manager starts the next call right after the
+ * previous one). Opening a grace window then would end a call that still has someone on the line,
+ * so a leave is ignored whenever a STANDARD participant is still present, and the timer re-checks
+ * before it fires.
+ *
  * Timers are injected so the window can be tested without waiting for it.
  */
 
@@ -36,6 +42,11 @@ export interface ParticipantLike {
 export interface ManagerPresenceHooks {
     onLeft?: () => void
     onReturned?: () => void
+    /**
+     * True while a browser participant is still in the room. Used to ignore a stale disconnect
+     * that arrives after a reconnect already put the manager back.
+     */
+    hasManager?: () => boolean
 }
 
 export interface ManagerPresenceHandlers {
@@ -56,6 +67,9 @@ export function managerPresenceHandlers(
             if (!isManagerParticipant(participant)) {
                 return
             }
+            if (hooks.hasManager?.()) {
+                return
+            }
             hooks.onLeft?.()
             presence.left()
         },
@@ -73,6 +87,12 @@ export interface ManagerPresenceOptions {
     graceMs: number
     /** Called once, when the manager has stayed away for the whole grace window. */
     onAbsent: () => void
+    /**
+     * Re-checked when the grace timer fires. A reconnect race can leave the window armed while
+     * the manager is already back; ending the call then is the "session died right after start"
+     * report.
+     */
+    isManagerPresent?: () => boolean
     setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
     clearTimer?: (timer: ReturnType<typeof setTimeout>) => void
 }
@@ -80,6 +100,7 @@ export interface ManagerPresenceOptions {
 export class ManagerPresence {
     private readonly graceMs: number
     private readonly onAbsent: () => void
+    private readonly isManagerPresent: (() => boolean) | undefined
     private readonly setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
     private readonly clearTimer: (timer: ReturnType<typeof setTimeout>) => void
     private timer: ReturnType<typeof setTimeout> | null = null
@@ -88,6 +109,7 @@ export class ManagerPresence {
     constructor(options: ManagerPresenceOptions) {
         this.graceMs = options.graceMs
         this.onAbsent = options.onAbsent
+        this.isManagerPresent = options.isManagerPresent
         this.setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
         this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer))
     }
@@ -104,6 +126,9 @@ export class ManagerPresence {
         this.timer = this.setTimer(() => {
             this.timer = null
             if (this.stopped) {
+                return
+            }
+            if (this.isManagerPresent?.()) {
                 return
             }
             this.onAbsent()
