@@ -1,5 +1,6 @@
 import type { WorkerConfig } from './config.js'
 import type { VoiceTurnSpeaker } from './contracts.js'
+import type { HangupRequest } from './early-hangup.js'
 import type { EndCallOutcome } from './end-marker.js'
 import { stripEndCallMarker } from './end-marker.js'
 import { log, truncateText } from './logger.js'
@@ -16,6 +17,8 @@ export class TurnTracker {
     private managerDraftIndex: number | null = null
     private paused = false
     private hangupRequested = false
+    /** Last final manager replica - used to let a manager-requested hangup bypass the floor. */
+    private lastManagerFinalText = ''
     private readonly speaking = new Set<VoiceTurnSpeaker>()
     // The STT delivers a final well after the words were said, so a speaker can
     // already be into their next utterance by the time the previous one is
@@ -27,13 +30,13 @@ export class TurnTracker {
     private readonly publisher: Publisher
     private readonly config: WorkerConfig
     private readonly sessionId: string
-    private readonly onAgentHangup: (outcome: EndCallOutcome) => void
+    private readonly onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void
 
     constructor(
         publisher: Publisher,
         config: WorkerConfig,
         sessionId: string,
-        onAgentHangup: (outcome: EndCallOutcome) => void = () => undefined,
+        onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void = () => 'committed',
     ) {
         this.publisher = publisher
         this.config = config
@@ -152,8 +155,14 @@ export class TurnTracker {
 
         if (isFinal) {
             this.managerDraftIndex = null
+            this.lastManagerFinalText = text
             this.reportTurn(turnIndex, 'manager', text)
         }
+    }
+
+    /** The manager's most recent finished turn, if any. */
+    lastManagerText(): string {
+        return this.lastManagerFinalText
     }
 
     onClientText(text: string): void {
@@ -196,7 +205,11 @@ export class TurnTracker {
         this.hangupRequested = true
         log.info('agent hangup marker detected', { session_id: this.sessionId, outcome })
         setTimeout(() => {
-            this.onAgentHangup(outcome)
+            // A hangup below the call's floor is turned down and the call carries on, so the next
+            // goodbye has to be heard again - latching the request would silence it forever.
+            if (this.onAgentHangup(outcome) === 'deferred') {
+                this.hangupRequested = false
+            }
         }, 0)
     }
 

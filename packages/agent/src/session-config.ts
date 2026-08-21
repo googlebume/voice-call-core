@@ -80,6 +80,15 @@ function sleep(ms: number): Promise<void> {
     })
 }
 
+/** Host only - enough to spot a wrong orch without logging tokens or full paths. */
+export function voiceOrchHost(voiceOrchUrl: string): string {
+    try {
+        return new URL(voiceOrchUrl).host
+    } catch {
+        return 'invalid-url'
+    }
+}
+
 function isGreetingMode(value: unknown): value is GreetingMode {
     return value === 'agent_first' || value === 'user_first'
 }
@@ -211,6 +220,7 @@ export async function fetchSessionConfig(
             }
             log.warn('agent-config fetch failed, retrying', {
                 session_id: sessionId,
+                voice_orch: voiceOrchHost(cfg.voiceOrchUrl),
                 attempt: attempt + 1,
                 error: lastError.message,
                 backoff_ms: delay,

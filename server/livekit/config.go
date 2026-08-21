@@ -11,12 +11,19 @@ import (
 )
 
 type Config struct {
-	URL                  string
-	APIKey               string
-	APISecret            string
-	AgentName            string
-	TokenTTL             time.Duration
-	RoomEmptyTimeout     time.Duration
+	URL              string
+	APIKey           string
+	APISecret        string
+	AgentName        string
+	TokenTTL         time.Duration
+	RoomEmptyTimeout time.Duration
+	// RoomDepartureTimeout is how long a room outlives the manager leaving it. A page reload takes
+	// the browser out of the room for a couple of seconds, and LiveKit's own default (20s) used to
+	// delete the room from under the agent before the learner was back - the reload then landed in
+	// a room whose client had already hung up. It must stay above the worker's own absence window
+	// (apps/agent-worker/src/main.ts, MANAGER_ABSENCE_GRACE_MS), which is what decides that a
+	// manager is gone for good.
+	RoomDepartureTimeout time.Duration
 	RoomMaxParticipants  uint32
 	EgressEnabled        bool
 	EgressAPIURL         string
@@ -38,6 +45,7 @@ func Load() (Config, error) {
 		AgentName:            config.GetEnv("LIVEKIT_AGENT_NAME", "sales-trainer-client"),
 		TokenTTL:             config.GetDuration("LIVEKIT_TOKEN_TTL", 30*time.Minute),
 		RoomEmptyTimeout:     config.GetDuration("LIVEKIT_ROOM_EMPTY_TIMEOUT", 60*time.Second),
+		RoomDepartureTimeout: config.GetDuration("LIVEKIT_ROOM_DEPARTURE_TIMEOUT", 40*time.Second),
 		RoomMaxParticipants:  uint32(maxParticipants),
 		EgressEnabled:        config.GetBool("LIVEKIT_EGRESS_ENABLED", false),
 		EgressAPIURL:         config.GetEnv("LIVEKIT_EGRESS_API_URL", ""),
@@ -87,6 +95,9 @@ func (c Config) Validate() error {
 	}
 	if c.RoomMaxParticipants < 2 || c.RoomMaxParticipants > 10 {
 		return fmt.Errorf("%w: LIVEKIT_ROOM_MAX_PARTICIPANTS must be between 2 and 10", ddd.ErrValidation)
+	}
+	if c.RoomDepartureTimeout < 30*time.Second || c.RoomDepartureTimeout > 5*time.Minute {
+		return fmt.Errorf("%w: LIVEKIT_ROOM_DEPARTURE_TIMEOUT must be between 30s and 5m", ddd.ErrValidation)
 	}
 
 	if c.EgressEnabled {

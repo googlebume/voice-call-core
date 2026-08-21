@@ -24,6 +24,7 @@ func testEgressConfig(t *testing.T, baseURL string) Config {
 		AgentName:            "sales-trainer-client",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
+		RoomDepartureTimeout: 40 * time.Second,
 		RoomMaxParticipants:  2,
 		EgressEnabled:        true,
 		EgressAPIURL:         baseURL,

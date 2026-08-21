@@ -1,11 +1,17 @@
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
+import type { HangupRequest } from './early-hangup.js'
 import type { EndCallOutcome } from './end-marker.js'
 import { log } from './logger.js'
 
 export interface EndCallToolOptions {
     sessionId: string
-    onEndCall: (outcome: EndCallOutcome) => void
+    /**
+     * Answers whether the call actually ends. A hangup below the call's floor is turned down, and
+     * the model has to learn that from the tool result - otherwise it says goodbye once and then
+     * sits in silence waiting for a call that never ended.
+     */
+    onEndCall: (outcome: EndCallOutcome) => HangupRequest | void
 }
 
 const END_CALL_DESCRIPTION =
@@ -21,6 +27,12 @@ const UNFINISHED_CLOSING_INSTRUCTIONS =
     'Тебе перебили посеред прощання. Договори його: одне коротке речення у своїй ролі, ' +
     'без нових аргументів і без питань. Промовляй лише живу репліку - ніяких назв функцій, ' +
     'службових слів, маркерів чи коду вголос.'
+
+// Returned to the model when the hangup is refused. Phrased as the client's own situation, not
+// as a rule from the platform: the client must never tell the manager it "cannot" hang up.
+const HANGUP_DEFERRED_REPLY =
+    'Дзвінок НЕ завершено - розмова триває. Не прощайся вдруге і не повторюй попередню репліку: ' +
+    'залишайся в ролі й дотисни своє питання по суті.'
 
 // Nothing here may keep the call alive indefinitely: if a playout never settles,
 // the hangup still has to happen.
@@ -79,7 +91,13 @@ export function createEndCallTool(
                 await playedOut(closing.waitForPlayout(), options.sessionId, 'closing')
             }
 
-            options.onEndCall(outcome)
+            if (options.onEndCall(outcome) === 'deferred') {
+                log.info('hangup deferred, the call carries on', {
+                    session_id: options.sessionId,
+                    outcome,
+                })
+                return HANGUP_DEFERRED_REPLY
+            }
             return 'ok'
         },
     })

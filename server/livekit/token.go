@@ -84,8 +84,9 @@ func (i *Issuer) Issue(params IssueTokenParams) (IssuedToken, error) {
 		SetValidFor(i.cfg.TokenTTL).
 		SetVideoGrant(grant).
 		SetRoomConfig(&lkproto.RoomConfiguration{
-			EmptyTimeout:    uint32(i.cfg.RoomEmptyTimeout.Seconds()),
-			MaxParticipants: i.cfg.RoomMaxParticipants,
+			EmptyTimeout:     uint32(i.cfg.RoomEmptyTimeout.Seconds()),
+			DepartureTimeout: uint32(i.cfg.RoomDepartureTimeout.Seconds()),
+			MaxParticipants:  i.cfg.RoomMaxParticipants,
 			Agents: []*lkproto.RoomAgentDispatch{
 				{AgentName: i.cfg.AgentName, Metadata: metadata},
 			},

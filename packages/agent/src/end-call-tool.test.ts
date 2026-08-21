@@ -110,6 +110,20 @@ describe('createEndCallTool', () => {
         expect(result).toBe('ok')
     })
 
+    // A refused hangup has to reach the model: told nothing, it says goodbye once and then sits
+    // in silence waiting for a call that never ended.
+    test('tells the model the call carries on when the hangup is turned down', async () => {
+        const tool = createEndCallTool({ sessionId: 's1', onEndCall: () => 'deferred' })
+
+        const result = await tool.execute(
+            { outcome: 'refusal' },
+            toolOptions({ waitForPlayout: async () => undefined }),
+        )
+
+        expect(result).not.toBe('ok')
+        expect(String(result)).toContain('НЕ завершено')
+    })
+
     test('description tells the model this must stay silent', () => {
         const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })
         expect(tool.description.toLowerCase()).toContain('never say')

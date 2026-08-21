@@ -400,3 +400,55 @@ describe('TurnTracker timecodes', () => {
         expect(client?.offset_ms).toBe(3_400)
     })
 })
+
+describe('TurnTracker hangup marker', () => {
+    test('asks to hang up once per marker, not once per replica', async () => {
+        const publisher = new FakePublisher()
+        const outcomes: string[] = []
+        const tracker = new TurnTracker(
+            publisher as unknown as Publisher,
+            config,
+            'session-1',
+            (outcome) => {
+                outcomes.push(outcome)
+                return 'committed'
+            },
+        )
+
+        tracker.onClientText('на цьому все, до побачення [END_CALL:refusal]')
+        tracker.onClientText('ще раз до побачення [END_CALL:refusal]')
+
+        await flush()
+
+        expect(outcomes).toEqual(['refusal'])
+    })
+
+    // The marker is how the client says goodbye, and a goodbye turned down early has to be heard
+    // again later - otherwise the first refusal silences every hangup for the rest of the call and
+    // the session runs to its hard stop.
+    test('hears the next goodbye after one was turned down', async () => {
+        const publisher = new FakePublisher()
+        const outcomes: string[] = []
+        let deferNext = true
+        const tracker = new TurnTracker(
+            publisher as unknown as Publisher,
+            config,
+            'session-1',
+            (outcome) => {
+                outcomes.push(outcome)
+                if (deferNext) {
+                    deferNext = false
+                    return 'deferred'
+                }
+                return 'committed'
+            },
+        )
+
+        tracker.onClientText('зараз не на часі, до побачення [END_CALL:refusal]')
+        await flush()
+        tracker.onClientText('добре, тоді все - до побачення [END_CALL:timeout]')
+        await flush()
+
+        expect(outcomes).toEqual(['refusal', 'timeout'])
+    })
+})
