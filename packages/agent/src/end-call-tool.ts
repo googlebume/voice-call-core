@@ -7,9 +7,9 @@ import { log } from './logger.js'
 export interface EndCallToolOptions {
     sessionId: string
     /**
-     * Answers whether the call actually ends. A hangup below the call's floor is turned down, and
-     * the model has to learn that from the tool result - otherwise it says goodbye once and then
-     * sits in silence waiting for a call that never ended.
+     * Answers whether the call actually ends. A hangup called before the call's hard floor is
+     * turned down, and the model has to learn that from the tool result - otherwise it says
+     * goodbye once and then sits in silence waiting for a call that never ended.
      */
     onEndCall: (outcome: EndCallOutcome) => HangupRequest | void
 }

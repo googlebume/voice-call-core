@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { looksLikeFarewell, looksLikeManagerEnding } from './farewell.js'
+import { looksLikeFarewell } from './farewell.js'
 
 describe('looksLikeFarewell', () => {
     test('detects direct farewell phrases', () => {
@@ -19,23 +19,5 @@ describe('looksLikeFarewell', () => {
 
     test('ignores unrelated text', () => {
         expect(looksLikeFarewell('Це занадто дорого для нас.')).toBe(false)
-    })
-})
-
-describe('looksLikeManagerEnding', () => {
-    test('detects an explicit ask to finish the exercise', () => {
-        expect(looksLikeManagerEnding('Давай закінчимо, дякую.')).toBe(true)
-        expect(looksLikeManagerEnding('Давайте завершимо розмову.')).toBe(true)
-        expect(looksLikeManagerEnding('На цьому все.')).toBe(true)
-        expect(looksLikeManagerEnding("Let's wrap up.")).toBe(true)
-    })
-
-    test('detects a manager farewell as the same request', () => {
-        expect(looksLikeManagerEnding('Добре, до побачення.')).toBe(true)
-    })
-
-    test('ignores ordinary mid-call thanks', () => {
-        expect(looksLikeManagerEnding('Дякую, розкажіть ще про ціну.')).toBe(false)
-        expect(looksLikeManagerEnding('Це цікаво, продовжуйте.')).toBe(false)
     })
 })

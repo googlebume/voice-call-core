@@ -10,36 +10,6 @@ const AGREEMENT_WORDS = ['домовились', 'надішліть', 'чека
 
 const CLOSING_SIGNALS = ['дякую', 'гарного', 'бувайте', 'до побачення', 'на все добре'] as const
 
-/**
- * Phrases a manager uses when they want the exercise to stop. The hangup floor must not fight
- * that: deferring the client's goodbye after "давай закінчимо" is what made the model invent a
- * new conversation instead of hanging up.
- */
-const MANAGER_ENDING_PHRASES = [
-    'давай закінчимо',
-    'давайте закінчимо',
-    'давай завершимо',
-    'давайте завершимо',
-    'закінчуємо',
-    'завершуємо',
-    'завершуй',
-    'закінчуй',
-    'клади трубку',
-    'поклади трубку',
-    'можемо закінчити',
-    'можна закінчити',
-    'все дякую',
-    'все до побачення',
-    'на цьому все',
-    'let s wrap up',
-    'lets wrap up',
-    'wrap it up',
-    'end the call',
-    'hang up',
-    'goodbye',
-    'bye bye',
-] as const
-
 function normalize(text: string): string {
     return text
         .toLowerCase()
@@ -75,17 +45,4 @@ export function looksLikeFarewell(text: string): boolean {
     const hasAgreement = hasAnyPhrase(normalized, AGREEMENT_WORDS)
     const hasClosing = hasAnyPhrase(normalized, CLOSING_SIGNALS)
     return hasAgreement && hasClosing
-}
-
-/** True when the manager is asking to stop the call, not merely saying thanks mid-pitch. */
-export function looksLikeManagerEnding(text: string): boolean {
-    const normalized = normalize(text)
-    if (normalized === '') {
-        return false
-    }
-    if (hasAnyPhrase(normalized, MANAGER_ENDING_PHRASES)) {
-        return true
-    }
-    // A bare farewell from the manager is the same request: they are leaving the exercise.
-    return hasAnyPhrase(normalized, FAREWELL_PHRASES)
 }
