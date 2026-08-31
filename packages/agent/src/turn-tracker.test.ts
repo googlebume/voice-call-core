@@ -8,6 +8,7 @@ interface ReportedTurn {
     speaker: string
     text: string
     offset_ms: number
+    is_resume_reaction?: boolean
 }
 
 const config = {
@@ -450,5 +451,41 @@ describe('TurnTracker hangup marker', () => {
         await flush()
 
         expect(outcomes).toEqual(['refusal', 'timeout'])
+    })
+})
+
+describe('TurnTracker resume continuity', () => {
+    test('continues the numbering instead of colliding with the first half of the call', async () => {
+        const publisher = new FakePublisher()
+        // Транскрипт має унікальний індекс на сесію: почавши з нуля, джоб після повернення
+        // мовчки втратив би весь другий відрізок розмови.
+        const tracker = new TurnTracker(
+            publisher as unknown as Publisher,
+            config,
+            'session-1',
+            () => 'committed',
+            7,
+        )
+
+        tracker.markSpeechStart('manager')
+        tracker.onManagerText('я повернувся', true)
+        await flush()
+
+        expect(reported[0]?.turn_index).toBe(7)
+    })
+
+    test('marks only the first agent reply after a return', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        tracker.markNextAgentTurnAsResumeReaction()
+        tracker.markSpeechStart('client')
+        tracker.onClientText('ви ще там?')
+        tracker.markSpeechStart('client')
+        tracker.onClientText('то що вирішуємо?')
+        await flush()
+
+        expect(reported[0]?.is_resume_reaction).toBe(true)
+        expect(reported[1]?.is_resume_reaction).toBe(false)
     })
 })

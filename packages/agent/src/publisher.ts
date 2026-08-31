@@ -17,6 +17,11 @@ const encoder = new TextEncoder()
 export class Publisher {
     private readonly room: Room
     private startedAtMs: number
+    /**
+     * Скільки розмова вже тривала до цього під'єднання. Джоб після повернення менеджера
+     * стартує з нуля, і без цієї бази таймкоди другого відрізка наклалися б на перший.
+     */
+    private readonly offsetBaseMs: number
     private readonly sessionId: string
     private stateSnapshot: Omit<VoiceStateMessage, 'type' | 'offset_ms'> = {
         agent: 'connecting',
@@ -24,9 +29,10 @@ export class Publisher {
         paused: false,
     }
 
-    constructor(room: Room, startedAtMs: number, sessionId: string) {
+    constructor(room: Room, startedAtMs: number, sessionId: string, offsetBaseMs = 0) {
         this.room = room
         this.startedAtMs = startedAtMs
+        this.offsetBaseMs = Math.max(0, offsetBaseMs)
         this.sessionId = sessionId
     }
 
@@ -41,7 +47,7 @@ export class Publisher {
     }
 
     private offsetMs(): number {
-        return Math.max(0, Date.now() - this.startedAtMs)
+        return this.offsetBaseMs + Math.max(0, Date.now() - this.startedAtMs)
     }
 
     private async publish(topic: string, payload: unknown, reliable: boolean): Promise<void> {

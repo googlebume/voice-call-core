@@ -29,6 +29,11 @@ export interface ControlHandlerOptions {
      */
     hardStopSeconds: number | null
     onEnded: (reason: VoiceEndReason) => void
+    /**
+     * Менеджер не повернувся у відведене вікно. Сесія при цьому не завершується - вона
+     * лишається живою до свого дедлайну, - тому джоб просто відпускає її.
+     */
+    onDetached: () => void
 }
 
 export class ControlHandler {
@@ -41,6 +46,7 @@ export class ControlHandler {
     private readonly ctx: JobContext
     private readonly hardStopSeconds: number | null
     private readonly onEnded: (reason: VoiceEndReason) => void
+    private readonly onDetached: () => void
     private attached = false
     private finished = false
     private durationTimer: ReturnType<typeof setTimeout> | null = null
@@ -57,6 +63,7 @@ export class ControlHandler {
         this.ctx = options.ctx
         this.hardStopSeconds = options.hardStopSeconds
         this.onEnded = options.onEnded
+        this.onDetached = options.onDetached
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -91,6 +98,38 @@ export class ControlHandler {
             })
         })
         this.ctx.shutdown(reason)
+    }
+
+    /**
+     * Відпустити розмову, не закриваючи її. Раніше відсутність менеджера означала кінець
+     * дзвінка; тепер це лише кінець цього під'єднання: рядок сесії живе далі, і до неї можна
+     * повернутись. Тому - жодного `ended` ні в канал, ні на бекенд.
+     */
+    detachSession(): void {
+        if (this.finished) {
+            return
+        }
+        this.finished = true
+        this.clearDurationTimer()
+
+        log.info('detaching from the session, it stays open for a return', {
+            session_id: this.sessionId,
+        })
+
+        this.onDetached()
+        void reportEvent(this.config, this.sessionId, {
+            event: 'manager_left',
+            occurred_at: new Date().toISOString(),
+        })
+            .catch((err: unknown) => {
+                log.warn('manager_left report failed', {
+                    session_id: this.sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
+            .finally(() => {
+                this.ctx.shutdown('manager_left')
+            })
     }
 
     attach(): void {

@@ -13,8 +13,14 @@ interface UtteranceStart {
 }
 
 export class TurnTracker {
-    private nextIndex = 0
+    /**
+     * Нумерація продовжується, а не починається з нуля: transcript має унікальний індекс на
+     * сесію, і джоб після повернення інакше мовчки втратив би весь другий відрізок розмови.
+     */
+    private nextIndex: number
     private managerDraftIndex: number | null = null
+    /** Одноразова позначка: наступна фінальна репліка агента - це реакція на повернення. */
+    private resumeReactionPending = false
     private paused = false
     private hangupRequested = false
     /** Last final manager replica - used to let a manager-requested hangup bypass the floor. */
@@ -37,11 +43,21 @@ export class TurnTracker {
         config: WorkerConfig,
         sessionId: string,
         onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void = () => 'committed',
+        turnIndexBase = 0,
     ) {
+        this.nextIndex = Math.max(0, turnIndexBase)
         this.publisher = publisher
         this.config = config
         this.sessionId = sessionId
         this.onAgentHangup = onAgentHangup
+    }
+
+    /**
+     * Позначити наступну репліку клієнта як реакцію на повернення менеджера. Оркестратор
+     * збирає такі репліки, щоб на наступному поверненні агент не сказав те саме.
+     */
+    markNextAgentTurnAsResumeReaction(): void {
+        this.resumeReactionPending = true
     }
 
     setPaused(paused: boolean): void {
@@ -215,6 +231,10 @@ export class TurnTracker {
 
     private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string): void {
         const offsetMs = this.takeTurnStartMs(speaker)
+        const isResumeReaction = speaker === 'client' && this.resumeReactionPending
+        if (isResumeReaction) {
+            this.resumeReactionPending = false
+        }
 
         void reportEvent(this.config, this.sessionId, {
             event: 'turn',
@@ -224,6 +244,7 @@ export class TurnTracker {
                 speaker,
                 text,
                 offset_ms: offsetMs,
+                is_resume_reaction: isResumeReaction,
             },
         }).catch((err: unknown) => {
             log.warn('turn report failed', {

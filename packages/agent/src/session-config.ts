@@ -23,6 +23,24 @@ export interface AgentSessionConfig {
     wrapUpAfterSeconds: number
     /** Absolute ceiling for the call. */
     hardStopSeconds: number
+    /**
+     * Контекст повернення. Джоб після повернення менеджера - новий процес, який нічого не
+     * пам'ятає: ані розмови, ані нумерації реплік, ані того, скільки часу вже минуло.
+     */
+    isResume: boolean
+    resumeCount: number
+    awaySeconds: number
+    turnIndexBase: number
+    transcriptOffsetBaseMs: number
+    remainingSeconds: number
+    absenceGraceSeconds: number
+    history: readonly AgentHistoryTurn[]
+    previousResumeLines: readonly string[]
+}
+
+export interface AgentHistoryTurn {
+    speaker: VoiceTurnSpeaker
+    text: string
 }
 
 export interface KbLookupResult {
@@ -40,8 +58,11 @@ export type AgentEvent =
               speaker: VoiceTurnSpeaker
               text: string
               offset_ms: number
+              is_resume_reaction?: boolean
           }
       }
+    | { event: 'manager_left'; occurred_at: string }
+    | { event: 'manager_returned'; occurred_at: string }
     | {
           event: 'ended'
           occurred_at: string
@@ -66,6 +87,42 @@ interface AgentConfigResponseBody {
     soft_max_seconds: number
     wrap_up_after_seconds: number
     hard_stop_seconds: number
+    is_resume: boolean
+    resume_count: number
+    away_seconds: number
+    turn_index_base: number
+    transcript_offset_base_ms: number
+    remaining_seconds: number
+    absence_grace_seconds: number
+    history: readonly AgentHistoryTurn[]
+    previous_resume_lines: readonly string[]
+}
+
+function readHistory(value: unknown): readonly AgentHistoryTurn[] {
+    if (!Array.isArray(value)) {
+        return []
+    }
+    const turns: AgentHistoryTurn[] = []
+    for (const item of value) {
+        if (typeof item !== 'object' || item === null) {
+            continue
+        }
+        const record = item as Record<string, unknown>
+        const speaker = record['speaker']
+        const text = record['text']
+        if ((speaker !== 'manager' && speaker !== 'client') || typeof text !== 'string') {
+            continue
+        }
+        turns.push({ speaker, text })
+    }
+    return turns
+}
+
+function readStringList(value: unknown): readonly string[] {
+    if (!Array.isArray(value)) {
+        return []
+    }
+    return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
 }
 
 // The learner is already staring at a connecting call by the time we get here, so it is worth
@@ -151,6 +208,17 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
             record['hard_stop_seconds'],
             durationLimitSeconds ?? 0,
         ),
+        // Старший оркестратор цих полів не знає - тоді джоб поводиться як раніше: перше
+        // під'єднання, нумерація з нуля, порожній контекст.
+        is_resume: readBoolean(record['is_resume'], false),
+        resume_count: readNumberField(record['resume_count'], 0),
+        away_seconds: readNumberField(record['away_seconds'], 0),
+        turn_index_base: readNumberField(record['turn_index_base'], 0),
+        transcript_offset_base_ms: readNumberField(record['transcript_offset_base_ms'], 0),
+        remaining_seconds: readNumberField(record['remaining_seconds'], 0),
+        absence_grace_seconds: readNumberField(record['absence_grace_seconds'], 0),
+        history: readHistory(record['history']),
+        previous_resume_lines: readStringList(record['previous_resume_lines']),
     }
 
     return {
@@ -170,6 +238,15 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
         softMaxSeconds: parsed.soft_max_seconds,
         wrapUpAfterSeconds: parsed.wrap_up_after_seconds,
         hardStopSeconds: parsed.hard_stop_seconds,
+        isResume: parsed.is_resume,
+        resumeCount: parsed.resume_count,
+        awaySeconds: parsed.away_seconds,
+        turnIndexBase: parsed.turn_index_base,
+        transcriptOffsetBaseMs: parsed.transcript_offset_base_ms,
+        remainingSeconds: parsed.remaining_seconds,
+        absenceGraceSeconds: parsed.absence_grace_seconds,
+        history: parsed.history,
+        previousResumeLines: parsed.previous_resume_lines,
     }
 }
 
