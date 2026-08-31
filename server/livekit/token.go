@@ -29,7 +29,11 @@ type IssueTokenParams struct {
 	Mode            string
 	Model           string
 	Voice           string
-	Now             time.Time
+	// SkipAgentDispatch лишає токен без блоку Agents. Потрібен на поверненні до перерваної
+	// розмови: там агента диспатчить оркестратор явно (див. dispatch.go), і другий, неявний
+	// диспатч від щойно створеної кімнати привів би в неї одразу двох клієнтів.
+	SkipAgentDispatch bool
+	Now               time.Time
 }
 
 type IssuedToken struct {
@@ -78,19 +82,23 @@ func (i *Issuer) Issue(params IssueTokenParams) (IssuedToken, error) {
 		CanPublishData: &canPublishData,
 	}
 
+	roomConfig := &lkproto.RoomConfiguration{
+		EmptyTimeout:     uint32(i.cfg.RoomEmptyTimeout.Seconds()),
+		DepartureTimeout: uint32(i.cfg.RoomDepartureTimeout.Seconds()),
+		MaxParticipants:  i.cfg.RoomMaxParticipants,
+	}
+	if !params.SkipAgentDispatch {
+		roomConfig.Agents = []*lkproto.RoomAgentDispatch{
+			{AgentName: i.cfg.AgentName, Metadata: metadata},
+		}
+	}
+
 	at := auth.NewAccessToken(i.cfg.APIKey, i.cfg.APISecret).
 		SetIdentity(identity).
 		SetName(name).
 		SetValidFor(i.cfg.TokenTTL).
 		SetVideoGrant(grant).
-		SetRoomConfig(&lkproto.RoomConfiguration{
-			EmptyTimeout:     uint32(i.cfg.RoomEmptyTimeout.Seconds()),
-			DepartureTimeout: uint32(i.cfg.RoomDepartureTimeout.Seconds()),
-			MaxParticipants:  i.cfg.RoomMaxParticipants,
-			Agents: []*lkproto.RoomAgentDispatch{
-				{AgentName: i.cfg.AgentName, Metadata: metadata},
-			},
-		})
+		SetRoomConfig(roomConfig)
 
 	token, err := at.ToJWT()
 	if err != nil {
