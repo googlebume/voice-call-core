@@ -87,4 +87,22 @@ describe('wrapUpInstruction', () => {
         expect(wrapUpInstruction(9)).toBe(wrapUpInstruction(3))
         expect(wrapUpInstruction(0)).toBe(wrapUpInstruction(1))
     })
+
+    test('returns instructions for other locales', () => {
+        const enFirst = wrapUpInstruction(1, 'en')
+        expect(enFirst).toContain('speak first')
+        expect(enFirst).toContain('do NOT end the call with this remark')
+
+        const frSecond = wrapUpInstruction(2, 'fr')
+        expect(frSecond).toContain('Le temps est écoulé depuis un moment')
+
+        const deThird = wrapUpInstruction(3, 'de')
+        expect(deThird).toContain('Jetzt beende das Gespräch')
+
+        const itFirst = wrapUpInstruction(1, 'it')
+        expect(itFirst).toContain('parla per primo')
+
+        const esSecond = wrapUpInstruction(2, 'es')
+        expect(esSecond).toContain('El tiempo se ha agotado')
+    })
 })

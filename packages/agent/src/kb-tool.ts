@@ -1,6 +1,7 @@
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import type { WorkerConfig } from './config.js'
+import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log, truncateText } from './logger.js'
 import { lookupKnowledgeBase } from './session-config.js'
 
@@ -8,6 +9,7 @@ export interface KbToolOptions {
     config: WorkerConfig
     sessionId: string
     maxCalls: number
+    locale?: AgentLocale
 }
 
 const LOOKUP_DOCS_DESCRIPTION =
@@ -15,18 +17,61 @@ const LOOKUP_DOCS_DESCRIPTION =
     'mentions a document, number or condition you do not already have in your materials. ' +
     'One short query about a single fact.'
 
+export interface KbMessages {
+    empty: string
+    unavailable: string
+    limitReached: string
+}
+
+export const KB_MESSAGES: Record<AgentLocale, KbMessages> = {
+    uk: {
+        empty: 'У документах цього немає.',
+        unavailable: 'Зараз документи недоступні - скажи, що подивишся пізніше.',
+        limitReached: 'Більше документів під рукою немає - попроси менеджера надіслати.',
+    },
+    en: {
+        empty: 'This is not in the documents.',
+        unavailable: 'The documents are currently unavailable - say that you will check later.',
+        limitReached: 'No more documents at hand - ask the manager to send them.',
+    },
+    fr: {
+        empty: 'Ce n’est pas dans les documents.',
+        unavailable: 'Les documents sont actuellement indisponibles - dis que tu regarderas plus tard.',
+        limitReached: 'Plus aucun document sous la main - demande au manager de les envoyer.',
+    },
+    de: {
+        empty: 'Das steht nicht in den Dokumenten.',
+        unavailable: 'Die Dokumente sind derzeit nicht verfügbar - sag, dass du später nachschauen wirst.',
+        limitReached: 'Keine weiteren Dokumente zur Hand - bitte den Manager, sie zuzusenden.',
+    },
+    it: {
+        empty: 'Questo non è presente nei documenti.',
+        unavailable: 'I documenti non sono attualmente disponibili - di’ che controllerai più tardi.',
+        limitReached: 'Non ci sono altri documenti a portata di mano - chiedi al manager di inviarli.',
+    },
+    es: {
+        empty: 'Esto no está en los documentos.',
+        unavailable: 'Los documentos no están disponibles en este momento - di que lo revisarás más tarde.',
+        limitReached: 'No hay más documentos a mano - pide al gerente que los envíe.',
+    },
+}
+
 function normalizeQuery(raw: string): string {
     return raw.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 200)
 }
 
-function formatLookupResult(result: Awaited<ReturnType<typeof lookupKnowledgeBase>>): string {
+export function formatLookupResult(
+    result: Awaited<ReturnType<typeof lookupKnowledgeBase>>,
+    locale: AgentLocale = AGENT_LOCALE_DEFAULT,
+): string {
+    const messages = KB_MESSAGES[locale] ?? KB_MESSAGES[AGENT_LOCALE_DEFAULT]
     if (result.status === 'ok') {
         return result.fragments.join('\n')
     }
     if (result.status === 'empty') {
-        return 'У документах цього немає.'
+        return messages.empty
     }
-    return 'Зараз документи недоступні - скажи, що подивишся пізніше.'
+    return messages.unavailable
 }
 
 export function createKbLookupTool(options: KbToolOptions): llm.FunctionTool<
@@ -34,6 +79,8 @@ export function createKbLookupTool(options: KbToolOptions): llm.FunctionTool<
     unknown,
     string
 > {
+    const locale = options.locale ?? AGENT_LOCALE_DEFAULT
+    const messages = KB_MESSAGES[locale] ?? KB_MESSAGES[AGENT_LOCALE_DEFAULT]
     const cache = new Map<string, string>()
     let callCount = 0
 
@@ -45,7 +92,7 @@ export function createKbLookupTool(options: KbToolOptions): llm.FunctionTool<
         execute: async ({ query }) => {
             const normalized = normalizeQuery(query)
             if (normalized === '') {
-                return 'У документах цього немає.'
+                return messages.empty
             }
 
             const cached = cache.get(normalized)
@@ -58,14 +105,14 @@ export function createKbLookupTool(options: KbToolOptions): llm.FunctionTool<
                     session_id: options.sessionId,
                     max_calls: options.maxCalls,
                 })
-                return 'Більше документів під рукою немає - попроси менеджера надіслати.'
+                return messages.limitReached
             }
 
             callCount += 1
             const startedAt = Date.now()
             const result = await lookupKnowledgeBase(options.config, options.sessionId, normalized, 4)
             const durationMs = Date.now() - startedAt
-            const response = formatLookupResult(result)
+            const response = formatLookupResult(result, locale)
             cache.set(normalized, response)
 
             log.info('kb lookup executed', {

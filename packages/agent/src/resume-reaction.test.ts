@@ -87,4 +87,27 @@ describe('buildResumeInstruction', () => {
         expect(() => buildResumeInstruction({ ...base, tone: 'mild' }, () => 99)).not.toThrow()
         expect(() => buildResumeInstruction({ ...base, tone: 'mild' }, () => -5)).not.toThrow()
     })
+
+    it('generates localized instructions for all 6 locales', () => {
+        const en = buildResumeInstruction({ ...base, locale: 'en', tone: 'annoyed', resumeCount: 2 }, () => 0)
+        expect(en).toContain('Speak first')
+        expect(en).toContain('Do not greet again')
+        expect(en).toContain('return number 2')
+
+        const fr = buildResumeInstruction({ ...base, locale: 'fr', tone: 'mild', resumeCount: 3 }, () => 0)
+        expect(fr).toContain('Parle en premier')
+        expect(fr).toContain("C'est son 3e retour")
+
+        const de = buildResumeInstruction({ ...base, locale: 'de', tone: 'pressed', resumeCount: 2 }, () => 0)
+        expect(de).toContain('Sprich zuerst')
+        expect(de).toContain('2. Rückkehr')
+
+        const itLoc = buildResumeInstruction({ ...base, locale: 'it', tone: 'annoyed', resumeCount: 2 }, () => 0)
+        expect(itLoc).toContain('Parla per primo')
+        expect(itLoc).toContain('ritorno numero 2')
+
+        const es = buildResumeInstruction({ ...base, locale: 'es', tone: 'mild', resumeCount: 2 }, () => 0)
+        expect(es).toContain('Habla primero')
+        expect(es).toContain('regreso número 2')
+    })
 })

@@ -1,11 +1,13 @@
 import type { WorkerConfig } from './config.js'
 import type { VoiceEndReason, VoiceSessionOutcome, VoiceTurnSpeaker } from './contracts.js'
+import { AGENT_LOCALE_DEFAULT, type AgentLocale, toAgentLocale } from './locale.js'
 import { log } from './logger.js'
 
 export type GreetingMode = 'agent_first' | 'user_first'
 
 export interface AgentSessionConfig {
     sessionId: string
+    locale: AgentLocale
     systemPrompt: string
     realtimeModel: string
     realtimeVoice: string
@@ -72,6 +74,7 @@ export type AgentEvent =
 
 interface AgentConfigResponseBody {
     session_id: string
+    locale: string
     system_prompt: string
     realtime_model: string
     realtime_voice: string
@@ -158,7 +161,7 @@ function readNumberField(value: unknown, fallback: number): number {
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
-function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig {
+export function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig {
     if (typeof body !== 'object' || body === null) {
         throw new Error(`agent-config response is not an object for session ${sessionId}`)
     }
@@ -179,8 +182,23 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
               ? durationRaw
               : null
 
+    const rawLocale = record['locale']
+    let locale: AgentLocale = AGENT_LOCALE_DEFAULT
+    if (typeof rawLocale === 'string' && rawLocale !== '') {
+        const parsedLocale = toAgentLocale(rawLocale)
+        if (parsedLocale !== rawLocale) {
+            log.warn('unknown agent locale in config, falling back to default', {
+                session_id: sessionId,
+                raw_locale: rawLocale,
+                fallback: AGENT_LOCALE_DEFAULT,
+            })
+        }
+        locale = parsedLocale
+    }
+
     const parsed: AgentConfigResponseBody = {
         session_id: typeof record['session_id'] === 'string' ? record['session_id'] : sessionId,
+        locale: typeof record['locale'] === 'string' ? record['locale'] : AGENT_LOCALE_DEFAULT,
         system_prompt: systemPrompt,
         realtime_model:
             typeof record['realtime_model'] === 'string' && record['realtime_model'] !== ''
@@ -223,6 +241,7 @@ function parseAgentConfig(body: unknown, sessionId: string): AgentSessionConfig 
 
     return {
         sessionId: parsed.session_id,
+        locale,
         systemPrompt: parsed.system_prompt,
         realtimeModel: parsed.realtime_model,
         realtimeVoice: parsed.realtime_voice,
@@ -280,6 +299,7 @@ export async function fetchSessionConfig(
             const config = parseAgentConfig(body, sessionId)
             log.info('agent-config fetched', {
                 session_id: sessionId,
+                locale: config.locale,
                 prompt_length: config.systemPrompt.length,
                 realtime_model: config.realtimeModel,
                 greeting_mode: config.greetingMode,

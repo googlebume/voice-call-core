@@ -29,7 +29,7 @@ describe('Nudger', () => {
     test('rotates the wording of a repeated trigger', () => {
         const sink = collector()
         const time = clock()
-        const nudger = new Nudger(sink.deliver, time.now)
+        const nudger = new Nudger(sink.deliver, 'uk', time.now)
 
         for (let index = 0; index < 3; index += 1) {
             nudger.nudge('question_variety')
@@ -64,5 +64,18 @@ describe('Nudger', () => {
         nudger.nudge('wrapup')
 
         expect(sink.texts.at(-1)).toContain('заверши дзвінок')
+    })
+
+    test('delivers nudges in requested locale', () => {
+        const sink = collector()
+        const time = clock()
+        const nudger = new Nudger(sink.deliver, 'en', time.now)
+
+        nudger.nudge('wrapup')
+        expect(sink.texts.at(-1)).toContain('finish the call')
+
+        time.advance(PAST_INTERVAL_MS)
+        nudger.nudge('pressure')
+        expect(sink.texts.at(-1)).toContain('Exploration is over')
     })
 })

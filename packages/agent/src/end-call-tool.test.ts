@@ -124,6 +124,22 @@ describe('createEndCallTool', () => {
         expect(String(result)).toContain('НЕ завершено')
     })
 
+    test('tells the model the call carries on in configured locale', async () => {
+        const toolEn = createEndCallTool({
+            sessionId: 's1',
+            locale: 'en',
+            onEndCall: () => 'deferred',
+        })
+
+        const resultEn = await toolEn.execute(
+            { outcome: 'refusal' },
+            toolOptions({ waitForPlayout: async () => undefined }),
+        )
+
+        expect(resultEn).not.toBe('ok')
+        expect(String(resultEn)).toContain('The call is NOT ended')
+    })
+
     test('description tells the model this must stay silent', () => {
         const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })
         expect(tool.description.toLowerCase()).toContain('never say')

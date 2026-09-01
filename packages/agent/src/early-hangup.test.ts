@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { HangupFloor } from './early-hangup.js'
+import { HangupFloor, carryOnInstruction } from './early-hangup.js'
 
 describe('HangupFloor', () => {
     test('turns down a hangup called in the first dozen seconds', () => {
@@ -44,5 +44,19 @@ describe('HangupFloor', () => {
 
         expect(floor.request(12).kind).toBe('commit')
         expect(floor.deferredCount).toBe(2)
+    })
+
+    test('produces localized carry-on instructions', () => {
+        const floorEn = new HangupFloor('en')
+        const decisionEn = floorEn.request(3)
+        expect(decisionEn.kind).toBe('defer')
+        if (decisionEn.kind === 'defer') {
+            expect(decisionEn.instruction).toContain('The call is not over yet')
+        }
+
+        expect(carryOnInstruction(1, 'fr')).toContain('L’appel n’est pas encore terminé')
+        expect(carryOnInstruction(2, 'de')).toContain('Das Gespräch läuft immer noch')
+        expect(carryOnInstruction(3, 'it')).toContain('La chiamata continua')
+        expect(carryOnInstruction(1, 'es')).toContain('La llamada aún no ha terminado')
     })
 })
