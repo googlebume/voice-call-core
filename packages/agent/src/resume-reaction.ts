@@ -166,6 +166,8 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Не називай цифрами, скільки хвилин чи секунд минуло.',
         'Одна репліка, максимум два речення.',
         'Не пояснюй, звідки ти це знаєш, і не згадуй жодних технічних деталей.',
+        'Якщо за вказівкою адміністратора про питання до менеджера ти питань не ставиш - не став ' +
+            'їх і тут: те, що названо вище як питання, скажи твердженням і замовкни.',
     ],
     en: [
         'Speak first, immediately, without waiting for their remark.',
@@ -173,6 +175,8 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Do not name numbers for how many minutes or seconds have passed.',
         'One remark, maximum two sentences.',
         'Do not explain how you know this, and do not mention any technical details.',
+        'If the administrator rule about questions to the manager means you ask none, do not ask ' +
+            'any here either: say what is described above as a question as a statement, then stop.',
     ],
     fr: [
         'Parle en premier, immédiatement, sans attendre sa réplique.',
@@ -180,6 +184,9 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Ne mentionne pas en chiffres le nombre de minutes ou de secondes écoulées.',
         'Une seule réplique, deux phrases au maximum.',
         'N’explique pas comment tu le sais et ne mentionne aucun détail technique.',
+        'Si, selon la consigne de l’administrateur sur les questions au manager, tu n’en poses ' +
+            'aucune, n’en pose pas non plus ici : dis sous forme d’affirmation ce qui est décrit ' +
+            'ci-dessus comme une question, puis arrête-toi.',
     ],
     de: [
         'Sprich zuerst, sofort, ohne auf seine Äußerung zu warten.',
@@ -187,6 +194,9 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Nenne keine Zahlen darüber, wie viele Minuten oder Sekunden vergangen sind.',
         'Eine einzige Äußerung, maximal zwei Sätze.',
         'Erkläre nicht, woher du das weißt, und erwähne keinerlei technische Details.',
+        'Wenn du nach der Vorgabe des Administrators zu Fragen an den Manager keine Fragen ' +
+            'stellst, stelle auch hier keine: Sag das oben als Frage Beschriebene als Aussage und ' +
+            'schweige dann.',
     ],
     it: [
         'Parla per primo, subito, senza aspettare la sua battuta.',
@@ -194,6 +204,9 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Non citare cifre su quanti minuti o secondi sono passati.',
         'Una sola battuta, massimo due frasi.',
         'Non spiegare come fai a saperlo e non menzionare dettagli tecnici.',
+        'Se secondo l’indicazione dell’amministratore sulle domande al manager non poni domande, ' +
+            'non porne nemmeno qui: di’ come affermazione ciò che sopra è descritto come domanda, ' +
+            'poi taci.',
     ],
     es: [
         'Habla primero, de inmediato, sin esperar su réplica.',
@@ -201,6 +214,9 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'No menciones con números cuántos minutos o segundos han pasado.',
         'Una sola réplica, máximo dos oraciones.',
         'No expliques cómo lo sabes y no menciones ningún detalle técnico.',
+        'Si según la indicación del administrador sobre las preguntas al gerente no haces ' +
+            'preguntas, tampoco las hagas aquí: di como afirmación lo que arriba se describe como ' +
+            'pregunta, y luego calla.',
     ],
 }
 

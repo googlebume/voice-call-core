@@ -1,15 +1,6 @@
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 
-/**
- * A course voice step used to be cut off the moment its planned time ran out - mid-sentence, with
- * no ending. The call now stays open past that point and the client is the one who has to land it:
- * it starts steering to a close, and if the manager has gone quiet it speaks first rather than
- * waiting to be asked. The hard stop only exists so a client that never closes cannot hold the
- * room forever.
- *
- * This module owns the decision, not the plumbing: it is a pure state machine over elapsed
- * seconds, so the escalation can be tested without timers, a room, or a model.
- */
+// Pure state machine for post-deadline call closing; tested without timers or a model.
 
 export type ClosingPhase = 'open' | 'closing' | 'expired'
 
@@ -82,13 +73,7 @@ export class ClosingSupervisor {
     }
 }
 
-/**
- * What the client is told when the planned time is spent. Two things matter here. First, the call
- * has to be *landed*, not dropped: whatever is still open gets collected before the goodbye, so
- * the manager and the client actually finish the conversation. Second, the reason for leaving is
- * the client's own to invent - a person says "I have another call", not "you failed to give me
- * enough facts". Options, never a script: a fixed line would sound identical in every session.
- */
+// Wrap-up instructions: land the call, invent a personal reason to leave, no fixed script.
 export const WRAP_UP_INSTRUCTIONS: Record<AgentLocale, readonly string[]> = {
     uk: [
         'Відведений на цю розмову час вичерпано. Почни завершувати, але НЕ завершуй дзвінок цією ' +
@@ -169,8 +154,38 @@ export const WRAP_UP_INSTRUCTIONS: Record<AgentLocale, readonly string[]> = {
     ],
 }
 
+/**
+ * The wrap-up push is a developer message, so it lands after the whole system prompt and wins on
+ * recency - which is exactly how a client told to ask no questions ended up asking one anyway at
+ * the end of every timed call. The worker does not know the difficulty level, so instead of
+ * deciding for the client it hands the decision back to the rule that owns it.
+ */
+const QUESTION_RULE_REMINDER: Record<AgentLocale, string> = {
+    uk:
+        'Якщо за вказівкою адміністратора про питання до менеджера ти питань не ставиш - не став ' +
+        'їх і зараз: скажи те саме твердженням і зроби паузу.',
+    en:
+        'If the administrator rule about questions to the manager means you ask none, do not ask ' +
+        'any now either: say the same as a statement and pause.',
+    fr:
+        'Si, selon la consigne de l’administrateur sur les questions au manager, tu n’en poses ' +
+        'aucune, n’en pose pas non plus maintenant : dis la même chose sous forme d’affirmation ' +
+        'et fais une pause.',
+    de:
+        'Wenn du nach der Vorgabe des Administrators zu Fragen an den Manager keine Fragen ' +
+        'stellst, stelle auch jetzt keine: Sag dasselbe als Aussage und mach eine Pause.',
+    it:
+        'Se secondo l’indicazione dell’amministratore sulle domande al manager non poni domande, ' +
+        'non porne nemmeno adesso: di’ la stessa cosa come affermazione e fai una pausa.',
+    es:
+        'Si según la indicación del administrador sobre las preguntas al gerente no haces ' +
+        'preguntas, tampoco las hagas ahora: di lo mismo como una afirmación y haz una pausa.',
+}
+
 export function wrapUpInstruction(attempt: number, locale: AgentLocale = AGENT_LOCALE_DEFAULT): string {
     const list = WRAP_UP_INSTRUCTIONS[locale] ?? WRAP_UP_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]
     const index = Math.min(Math.max(attempt, 1), list.length) - 1
-    return list[index] ?? list[0]!
+    const instruction = list[index] ?? list[0]!
+    const reminder = QUESTION_RULE_REMINDER[locale] ?? QUESTION_RULE_REMINDER[AGENT_LOCALE_DEFAULT]
+    return `${instruction} ${reminder}`
 }
