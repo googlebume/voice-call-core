@@ -93,11 +93,26 @@ describe('createRealtimeModel', () => {
             automaticActivityDetection: {
                 silenceDurationMs: 700,
                 prefixPaddingMs: 250,
+                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
             },
         })
+        expect(options['thinkingConfig']).toEqual({ thinkingBudget: 0 })
         expect(options['speed']).toBeUndefined()
         expect(options['inputAudioNoiseReduction']).toBeUndefined()
         expect(options['turnDetection']).toBeUndefined()
+    })
+
+    test('asks a Gemini 3.x live model for the minimal thinking level instead of a budget', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.1-flash-native-audio-preview',
+        })
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['thinkingConfig']).toEqual({ thinkingLevel: 'MINIMAL' })
     })
 
     test('maps different locales to different Gemini language codes', () => {

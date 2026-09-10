@@ -1,3 +1,4 @@
+import { EndSensitivity, ThinkingLevel, type ThinkingConfig } from '@google/genai'
 import * as openai from '@livekit/agents-plugin-openai'
 import * as google from '@livekit/agents-plugin-google'
 import type { AgentSessionConfig } from './session-config.js'
@@ -23,6 +24,20 @@ function geminiLanguage(locale: AgentSessionConfig['locale']): string {
         it: 'it-IT',
     }
     return locales[locale]
+}
+
+/**
+ * Gemini Live вмикає динамічне «мислення» за замовчуванням: після кінця репліки менеджера
+ * модель спершу думає і лише потім починає говорити, тож пауза перед відповіддю тягнеться
+ * секундами там, де OpenAI Realtime відповідає одразу. Для тренажера продажів це прямий
+ * дефект: клієнт має реагувати як людина в телефонній розмові, а не як чат.
+ *
+ * Бюджет у токенах розуміють моделі 2.5; лінійка 3.x приймає натомість рівень мислення.
+ */
+function geminiThinkingConfig(model: string): ThinkingConfig {
+    return model.includes('-3.')
+        ? { thinkingLevel: ThinkingLevel.MINIMAL }
+        : { thinkingBudget: 0 }
 }
 
 function geminiApiKey(): string | undefined {
@@ -62,10 +77,18 @@ export function createRealtimeModel(cfg: AgentSessionConfig): RealtimeModelHandl
                 language: geminiLanguage(cfg.locale),
                 inputAudioTranscription: {},
                 outputAudioTranscription: {},
+                thinkingConfig: geminiThinkingConfig(cfg.realtimeModel),
                 realtimeInputConfig: {
                     automaticActivityDetection: {
                         silenceDurationMs: cfg.vadSilenceMs,
                         prefixPaddingMs: cfg.vadPrefixPaddingMs,
+                        // Кінець мовлення Gemini за замовчуванням фіксує на LOW, тобто додає
+                        // власний запас поверх уже налаштованого silenceDurationMs. OpenAI
+                        // server_vad такого запасу не додає - звідси частина різниці в
+                        // реактивності на кінець репліки. Чутливість початку лишається
+                        // типовою: підняти її означало б ловити на барджин фоновий шум і
+                        // рубати клієнта на півслові.
+                        endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
                     },
                 },
             }),
