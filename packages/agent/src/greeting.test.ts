@@ -73,4 +73,27 @@ describe('greetOnManagerJoin', () => {
 
         expect(greetCount).toBe(1)
     })
+
+    test('waits for the audio subscription to settle before greeting', async () => {
+        const waits: number[] = []
+        const order: string[] = []
+
+        await greetOnManagerJoin({
+            waitForManager: async () => {
+                order.push('joined')
+            },
+            greet: () => {
+                order.push('greeted')
+            },
+            timeoutMs: 5_000,
+            settleMs: 1_250,
+            sleep: async (ms) => {
+                waits.push(ms)
+            },
+        })
+
+        // The timeout branch is registered in the race too; the actual settle wait is last.
+        expect(waits).toEqual([5_000, 1_250])
+        expect(order).toEqual(['joined', 'greeted'])
+    })
 })

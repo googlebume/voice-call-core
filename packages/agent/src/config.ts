@@ -1,8 +1,8 @@
 export interface WorkerConfig {
     voiceOrchUrl: string
     internalToken: string
-    realtimeModel: string
-    transcribeModel: string
+    realtimeModelFallback: string
+    transcribeModelFallback: string
     defaultVoice: string
     temperature: number
     speed: number
@@ -48,8 +48,8 @@ export function loadConfig(): WorkerConfig {
 
     const voiceOrchUrl = readRequired('AGENT_WORKER_VOICE_ORCH_URL', missing)
     const internalToken = readRequired('VOICE_AGENT_INTERNAL_TOKEN', missing)
-    const realtimeModel = process.env['OPENAI_REALTIME_MODEL']?.trim() || 'gpt-realtime-2'
-    const transcribeModel =
+    const realtimeModelFallback = process.env['OPENAI_REALTIME_MODEL']?.trim() || 'gpt-realtime-2'
+    const transcribeModelFallback =
         process.env['OPENAI_TRANSCRIBE_MODEL']?.trim() || 'gpt-4o-mini-transcribe'
     const defaultVoice = process.env['OPENAI_REALTIME_VOICE']?.trim() || 'marin'
     const temperature = readNumber('OPENAI_REALTIME_TEMPERATURE', 0.8, missing)
@@ -97,8 +97,8 @@ export function loadConfig(): WorkerConfig {
     return {
         voiceOrchUrl,
         internalToken,
-        realtimeModel,
-        transcribeModel,
+        realtimeModelFallback,
+        transcribeModelFallback,
         defaultVoice,
         temperature,
         speed,

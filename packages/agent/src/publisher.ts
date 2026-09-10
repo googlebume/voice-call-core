@@ -93,7 +93,11 @@ export class Publisher {
             paused: this.stateSnapshot.paused,
             offset_ms: this.offsetMs(),
         }
-        void this.publish(VOICE_TOPIC_STATE, full, false)
+        // Speaking transitions are sparse and drive the live UI.  Sending them as
+        // unreliable packets drops short VAD edges under ordinary WebRTC jitter,
+        // leaving the browser stuck on "silent" (or "thinking") until the next
+        // unrelated event.  There is no throughput benefit worth that loss here.
+        void this.publish(VOICE_TOPIC_STATE, full, true)
     }
 
     ended(reason: VoiceEndReason, outcome: VoiceSessionOutcome = ''): void {

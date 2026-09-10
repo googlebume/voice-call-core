@@ -33,4 +33,30 @@ describe('parseAgentConfig locale handling', () => {
         const config = parseAgentConfig({ ...basePayload, locale: 'pl' }, 'test-session')
         expect(config.locale).toBe('uk')
     })
+
+    test('parses voice provider and transcribe model', () => {
+        const config = parseAgentConfig(
+            {
+                ...basePayload,
+                voice_provider: 'gemini',
+                transcribe_model: '',
+                realtime_model: 'gemini-live-2.5-flash-preview',
+            },
+            'test-session',
+        )
+        expect(config.provider).toBe('gemini')
+        expect(config.transcribeModel).toBe('')
+        expect(config.realtimeModel).toBe('gemini-live-2.5-flash-preview')
+    })
+
+    test('falls back to openai on unknown provider', () => {
+        const config = parseAgentConfig(
+            {
+                ...basePayload,
+                voice_provider: 'unknown-provider',
+            },
+            'test-session',
+        )
+        expect(config.provider).toBe('openai')
+    })
 })

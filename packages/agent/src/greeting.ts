@@ -12,6 +12,8 @@ export interface GreetOnManagerJoinDeps {
     waitForManager: () => Promise<unknown>
     greet: () => void
     timeoutMs: number
+    /** Give the browser time to subscribe to the newly published audio track. */
+    settleMs?: number
     /** Injected so the wait is testable without real timers. */
     sleep?: (ms: number) => Promise<void>
     onOutcome?: (outcome: GreetingOutcome) => void
@@ -44,6 +46,9 @@ export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<
     }
 
     deps.onOutcome?.(outcome)
+    if ((deps.settleMs ?? 0) > 0) {
+        await sleep(deps.settleMs as number)
+    }
     deps.greet()
     return outcome
 }

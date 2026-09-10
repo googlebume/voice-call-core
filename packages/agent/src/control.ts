@@ -29,6 +29,7 @@ export interface ControlHandlerOptions {
      */
     hardStopSeconds: number | null
     onEnded: (reason: VoiceEndReason) => void
+    onBeforeEnded?: () => Promise<void>
     /**
      * Менеджер не повернувся у відведене вікно. Сесія при цьому не завершується - вона
      * лишається живою до свого дедлайну, - тому джоб просто відпускає її.
@@ -46,6 +47,7 @@ export class ControlHandler {
     private readonly ctx: JobContext
     private readonly hardStopSeconds: number | null
     private readonly onEnded: (reason: VoiceEndReason) => void
+    private readonly onBeforeEnded: (() => Promise<void>) | null
     private readonly onDetached: () => void
     private attached = false
     private finished = false
@@ -63,6 +65,7 @@ export class ControlHandler {
         this.ctx = options.ctx
         this.hardStopSeconds = options.hardStopSeconds
         this.onEnded = options.onEnded
+        this.onBeforeEnded = options.onBeforeEnded ?? null
         this.onDetached = options.onDetached
     }
 
@@ -91,13 +94,25 @@ export class ControlHandler {
         if (outcome !== '') {
             endedEvent.outcome = outcome
         }
-        void reportEvent(this.config, this.sessionId, endedEvent).catch((err: unknown) => {
-            log.warn('ended report failed', {
-                session_id: this.sessionId,
-                error: err instanceof Error ? err.message : String(err),
+        const beforeEnded = this.onBeforeEnded ?? (() => Promise.resolve())
+        void beforeEnded()
+            .catch((err: unknown) => {
+                log.warn('pre-ended hook failed', {
+                    session_id: this.sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
             })
-        })
-        this.ctx.shutdown(reason)
+            .then(() =>
+                reportEvent(this.config, this.sessionId, endedEvent).catch((err: unknown) => {
+                    log.warn('ended report failed', {
+                        session_id: this.sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }),
+            )
+            .finally(() => {
+                this.ctx.shutdown(reason)
+            })
     }
 
     /**

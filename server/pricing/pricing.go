@@ -1,0 +1,65 @@
+package pricing
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/todo/sales-trainer/libs/aimodel"
+	"github.com/todo/sales-trainer/training/internal/domain/aiusage"
+)
+
+//go:embed prices.json
+var embeddedPrices []byte
+
+type row struct {
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	Input            float64 `json:"input"`
+	CachedInput      float64 `json:"cached_input"`
+	InputAudio       float64 `json:"input_audio"`
+	CachedInputAudio float64 `json:"cached_input_audio"`
+	Output           float64 `json:"output"`
+	OutputAudio      float64 `json:"output_audio"`
+}
+
+func Load() (aiusage.PriceBook, error) {
+	raw := embeddedPrices
+	if override := os.Getenv("AI_MODEL_PRICES"); override != "" {
+		raw = []byte(override)
+	}
+	return Parse(raw)
+}
+
+func Parse(raw []byte) (aiusage.PriceBook, error) {
+	var rows []row
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("parse AI model prices: %w", err)
+	}
+	book := make(aiusage.PriceBook, len(rows))
+	for _, value := range rows {
+		provider, err := aimodel.ParseProvider(value.Provider)
+		if err != nil {
+			return nil, fmt.Errorf("price provider: %w", err)
+		}
+		model, err := aimodel.ValidateModelID(value.Model)
+		if err != nil {
+			return nil, fmt.Errorf("price model: %w", err)
+		}
+		price := aiusage.Price{
+			Input:            value.Input,
+			CachedInput:      value.CachedInput,
+			InputAudio:       value.InputAudio,
+			CachedInputAudio: value.CachedInputAudio,
+			Output:           value.Output,
+			OutputAudio:      value.OutputAudio,
+		}
+		if price.Input < 0 || price.CachedInput < 0 || price.InputAudio < 0 ||
+			price.CachedInputAudio < 0 || price.Output < 0 || price.OutputAudio < 0 {
+			return nil, fmt.Errorf("price for %s/%s must not be negative", provider, model)
+		}
+		book[aiusage.PriceKey{Provider: provider, Model: model}] = price
+	}
+	return book, nil
+}

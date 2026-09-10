@@ -2,6 +2,7 @@ import type { WorkerConfig } from './config.js'
 import type { VoiceEndReason, VoiceSessionOutcome, VoiceTurnSpeaker } from './contracts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale, toAgentLocale } from './locale.js'
 import { log } from './logger.js'
+import type { RealtimeProvider } from './realtime-model.js'
 
 export type GreetingMode = 'agent_first' | 'user_first'
 
@@ -10,6 +11,8 @@ export interface AgentSessionConfig {
     locale: AgentLocale
     systemPrompt: string
     realtimeModel: string
+    provider: RealtimeProvider
+    transcribeModel: string
     realtimeVoice: string
     temperature: number
     speed: number
@@ -66,6 +69,21 @@ export type AgentEvent =
     | { event: 'manager_left'; occurred_at: string }
     | { event: 'manager_returned'; occurred_at: string }
     | {
+          event: 'usage'
+          occurred_at: string
+          usage: {
+              role: 'voice'
+              provider: 'openai' | 'gemini'
+              model: string
+              input_text_tokens: number
+              input_audio_tokens: number
+              cached_input_text_tokens: number
+              cached_input_audio_tokens: number
+              output_text_tokens: number
+              output_audio_tokens: number
+          }
+      }
+    | {
           event: 'ended'
           occurred_at: string
           end_reason: VoiceEndReason
@@ -77,6 +95,8 @@ interface AgentConfigResponseBody {
     locale: string
     system_prompt: string
     realtime_model: string
+    voice_provider: string
+    transcribe_model: string
     realtime_voice: string
     temperature: number
     speed: number
@@ -203,7 +223,9 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         realtime_model:
             typeof record['realtime_model'] === 'string' && record['realtime_model'] !== ''
                 ? record['realtime_model']
-                : 'gpt-realtime-2',
+                : '',
+        voice_provider: typeof record['voice_provider'] === 'string' ? record['voice_provider'] : 'openai',
+        transcribe_model: typeof record['transcribe_model'] === 'string' ? record['transcribe_model'] : '',
         realtime_voice:
             typeof record['realtime_voice'] === 'string' && record['realtime_voice'] !== ''
                 ? record['realtime_voice']
@@ -239,11 +261,23 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         previous_resume_lines: readStringList(record['previous_resume_lines']),
     }
 
+    const rawProvider = parsed.voice_provider ?? 'openai'
+    const provider: RealtimeProvider = rawProvider === 'gemini' ? 'gemini' : 'openai'
+    if (provider === 'openai' && rawProvider !== 'openai') {
+        log.warn('unknown voice provider in config, falling back to openai', {
+            session_id: sessionId,
+            raw_provider: rawProvider,
+            fallback: 'openai',
+        })
+    }
+
     return {
         sessionId: parsed.session_id,
         locale,
         systemPrompt: parsed.system_prompt,
         realtimeModel: parsed.realtime_model,
+        provider,
+        transcribeModel: parsed.transcribe_model,
         realtimeVoice: parsed.realtime_voice,
         temperature: parsed.temperature,
         speed: parsed.speed,
@@ -297,15 +331,25 @@ export async function fetchSessionConfig(
 
             const body: unknown = await response.json()
             const config = parseAgentConfig(body, sessionId)
+            const realtimeModel =
+                config.realtimeModel.trim() === '' ? cfg.realtimeModelFallback : config.realtimeModel
+            const transcribeModel =
+                config.provider === 'openai' && config.transcribeModel.trim() === ''
+                    ? cfg.transcribeModelFallback
+                    : config.transcribeModel
             log.info('agent-config fetched', {
                 session_id: sessionId,
                 locale: config.locale,
                 prompt_length: config.systemPrompt.length,
-                realtime_model: config.realtimeModel,
+                realtime_model: realtimeModel,
                 greeting_mode: config.greetingMode,
                 kb_lookup_enabled: config.kbLookupEnabled,
             })
-            return config
+            return {
+                ...config,
+                realtimeModel,
+                transcribeModel,
+            }
         } catch (err) {
             lastError = err instanceof Error ? err : new Error(String(err))
             if (lastError.message.includes('not found')) {
