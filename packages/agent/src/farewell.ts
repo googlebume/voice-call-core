@@ -6,6 +6,32 @@ export interface FarewellDictionary {
     closing: readonly string[]
 }
 
+const EXPLICIT_END_REQUESTS: Record<AgentLocale, readonly string[]> = {
+    uk: [
+        'давай прощайся',
+        'попрощайся',
+        'давай завершувати',
+        'завершуй дзвінок',
+        'закінчуй розмову',
+        'закінчимо розмову',
+        'поклади слухавку',
+        // Russian phrases occur in Ukrainian calls and can be returned verbatim by STT.
+        'давай прощаться',
+        'попрощайся уже',
+        'заканчивай разговор',
+        'давай закончим разговор',
+    ],
+    en: ['say goodbye', 'end the call', 'hang up', 'let us end the call', 'let us finish the call'],
+    fr: ['dis au revoir', 'termine l appel', 'raccroche', 'finissons l appel'],
+    de: ['verabschiede dich', 'beende das gespräch', 'leg auf', 'beenden wir das gespräch'],
+    it: ['saluta', 'chiudi la chiamata', 'riaggancia', 'concludiamo la chiamata'],
+    es: ['despídete', 'termina la llamada', 'cuelga', 'terminemos la llamada'],
+}
+
+// Stems intentionally cover both Ukrainian and Russian transcriptions. These are only used to
+// stop a practice call after unmistakable abuse, never to moderate ordinary negative feedback.
+const ABUSE_STEMS = ['дур', 'туп', 'блюд', 'попуск', 'мудак', 'дебіл', 'идиот', 'ідіот', 'хренов']
+
 export const FAREWELL_DICTIONARIES: Record<AgentLocale, FarewellDictionary> = {
     uk: {
         farewell: [
@@ -112,4 +138,21 @@ export function looksLikeFarewell(text: string, locale: AgentLocale = AGENT_LOCA
     const hasAgreement = hasAnyPhrase(normalized, dict.agreement)
     const hasClosing = hasAnyPhrase(normalized, dict.closing)
     return hasAgreement && hasClosing
+}
+
+export function looksLikeExplicitEndRequest(
+    text: string,
+    locale: AgentLocale = AGENT_LOCALE_DEFAULT,
+): boolean {
+    const normalized = normalize(text)
+    if (normalized === '') {
+        return false
+    }
+    const phrases = EXPLICIT_END_REQUESTS[locale] ?? EXPLICIT_END_REQUESTS[AGENT_LOCALE_DEFAULT]
+    return hasAnyPhrase(normalized, phrases)
+}
+
+export function looksLikeAbuse(text: string): boolean {
+    const normalized = normalize(text)
+    return ABUSE_STEMS.some((stem) => normalized.split(' ').some((word) => word.startsWith(stem)))
 }

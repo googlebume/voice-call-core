@@ -400,6 +400,35 @@ describe('TurnTracker timecodes', () => {
         const client = reported.find((turn) => turn.speaker === 'client')
         expect(client?.offset_ms).toBe(3_400)
     })
+
+    test('a later client turn with no audio playback falls back to its arrival, not an unrelated earlier turn\'s mark', async () => {
+        // Reproduces a Gemini quirk: a reply's transcript lands via ConversationItemAdded
+        // with no AgentStateChanged("speaking") ever firing for it - the audio never played.
+        // A manager turn in between rules out "just a trailing fragment of the same reply":
+        // reusing the earlier, unrelated client turn's already-consumed start would give two
+        // different turns the exact same timecode, which is worse than falling back to "now".
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+
+        publisher.offsetMs = 5_000
+        tracker.markSpeechStart('client')
+        publisher.offsetMs = 8_000
+        tracker.onClientText('перша репліка')
+        publisher.offsetMs = 8_200
+        tracker.markSpeechEnd('client')
+
+        publisher.offsetMs = 15_000
+        tracker.markSpeechStart('manager')
+        publisher.offsetMs = 18_000
+        tracker.onManagerText('репліка менеджера', true)
+
+        publisher.offsetMs = 20_000
+        tracker.onClientText('друга репліка без звуку')
+
+        await flush()
+
+        expect(reported.map((turn) => turn.offset_ms)).toEqual([5_000, 15_000, 20_000])
+    })
 })
 
 describe('TurnTracker hangup marker', () => {

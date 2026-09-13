@@ -1,7 +1,8 @@
-import { EndSensitivity, ThinkingLevel, type ThinkingConfig } from '@google/genai'
+import { EndSensitivity, StartSensitivity, ThinkingLevel, type ThinkingConfig } from '@google/genai'
 import * as openai from '@livekit/agents-plugin-openai'
 import * as google from '@livekit/agents-plugin-google'
 import type { AgentSessionConfig } from './session-config.js'
+import type { WorkerConfig } from './config.js'
 import { buildInputAudioTranscription } from './transcription.js'
 
 export type RealtimeProvider = 'openai' | 'gemini'
@@ -10,6 +11,18 @@ export interface RealtimeModelHandle {
     llm: openai.realtime.RealtimeModel | google.realtime.RealtimeModel
     provider: RealtimeProvider
     model: string
+}
+
+function geminiStartSensitivity(value: WorkerConfig['geminiStartSensitivity']): StartSensitivity {
+    return value === 'high'
+        ? StartSensitivity.START_SENSITIVITY_HIGH
+        : StartSensitivity.START_SENSITIVITY_LOW
+}
+
+function geminiEndSensitivity(value: WorkerConfig['geminiEndSensitivity']): EndSensitivity {
+    return value === 'high'
+        ? EndSensitivity.END_SENSITIVITY_HIGH
+        : EndSensitivity.END_SENSITIVITY_LOW
 }
 
 /** Gemini Live validates BCP-47 locale tags; bare ISO-639-1 codes (such as `uk`) close its
@@ -52,7 +65,10 @@ function geminiApiKey(): string | undefined {
     return undefined
 }
 
-export function createRealtimeModel(cfg: AgentSessionConfig): RealtimeModelHandle {
+export function createRealtimeModel(
+    cfg: AgentSessionConfig,
+    worker: WorkerConfig,
+): RealtimeModelHandle {
     if (cfg.provider === 'gemini') {
         const apiKey = geminiApiKey()
         if (apiKey === undefined) {
@@ -78,18 +94,24 @@ export function createRealtimeModel(cfg: AgentSessionConfig): RealtimeModelHandl
                 inputAudioTranscription: {},
                 outputAudioTranscription: {},
                 thinkingConfig: geminiThinkingConfig(cfg.realtimeModel),
+                // Gemini's own detector is materially better at streaming transcription than a
+                // local VAD, especially across quiet Ukrainian syllables. Its activity must
+                // retain the default interruption behaviour: if a server endpoint is premature
+                // and the manager keeps talking, Gemini has to cancel that reply and accept the
+                // continuing speech instead of getting stuck in a text-only generation.
                 realtimeInputConfig: {
                     automaticActivityDetection: {
-                        silenceDurationMs: cfg.vadSilenceMs,
+                        silenceDurationMs: Math.max(cfg.vadSilenceMs, worker.geminiMinSilenceMs),
                         prefixPaddingMs: cfg.vadPrefixPaddingMs,
-                        // Кінець мовлення Gemini за замовчуванням фіксує на LOW, тобто додає
-                        // власний запас поверх уже налаштованого silenceDurationMs. OpenAI
-                        // server_vad такого запасу не додає - звідси частина різниці в
-                        // реактивності на кінець репліки. Чутливість початку лишається
-                        // типовою: підняти її означало б ловити на барджин фоновий шум і
-                        // рубати клієнта на півслові.
-                        endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
+                        startOfSpeechSensitivity: geminiStartSensitivity(
+                            worker.geminiStartSensitivity,
+                        ),
+                        endOfSpeechSensitivity: geminiEndSensitivity(worker.geminiEndSensitivity),
                     },
+                },
+                contextWindowCompression: {
+                    slidingWindow: {},
+                    triggerTokens: String(worker.geminiContextTriggerTokens),
                 },
             }),
             provider: 'gemini',

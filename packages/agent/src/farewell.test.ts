@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { looksLikeFarewell } from './farewell.js'
+import { looksLikeAbuse, looksLikeExplicitEndRequest, looksLikeFarewell } from './farewell.js'
 
 describe('looksLikeFarewell', () => {
     test('detects direct farewell phrases in uk', () => {
@@ -84,5 +84,18 @@ describe('looksLikeFarewell', () => {
             expect(looksLikeFarewell('Esto está fuera de nuestro presupuesto.', 'es')).toBe(false)
             expect(looksLikeFarewell('De acuerdo con la fecha.', 'es')).toBe(false)
         })
+    })
+})
+
+describe('Gemini end signals', () => {
+    test('recognizes an explicit request to end a Ukrainian call, including Russian STT', () => {
+        expect(looksLikeExplicitEndRequest('Давай прощайся вже', 'uk')).toBe(true)
+        expect(looksLikeExplicitEndRequest('Давай прощаться, закончим разговор', 'uk')).toBe(true)
+        expect(looksLikeExplicitEndRequest('Давайте обговоримо ціну', 'uk')).toBe(false)
+    })
+
+    test('recognizes clear abuse without treating ordinary dissatisfaction as abuse', () => {
+        expect(looksLikeAbuse('Ти тупой і нікому не потрібний')).toBe(true)
+        expect(looksLikeAbuse('Мені не подобається така ціна')).toBe(false)
     })
 })

@@ -35,6 +35,11 @@ export interface ControlHandlerOptions {
      * лишається живою до свого дедлайну, - тому джоб просто відпускає її.
      */
     onDetached: () => void
+    /**
+     * The hard stop is an absolute ceiling, not permission to chop the client's reply mid-word:
+     * resolves once the client has gone quiet (or a bounded wait gives up on a stuck state).
+     */
+    waitForClientSilence: (onTimeout?: () => void) => Promise<void>
 }
 
 export class ControlHandler {
@@ -49,6 +54,7 @@ export class ControlHandler {
     private readonly onEnded: (reason: VoiceEndReason) => void
     private readonly onBeforeEnded: (() => Promise<void>) | null
     private readonly onDetached: () => void
+    private readonly waitForClientSilence: (onTimeout?: () => void) => Promise<void>
     private attached = false
     private finished = false
     private durationTimer: ReturnType<typeof setTimeout> | null = null
@@ -67,6 +73,7 @@ export class ControlHandler {
         this.onEnded = options.onEnded
         this.onBeforeEnded = options.onBeforeEnded ?? null
         this.onDetached = options.onDetached
+        this.waitForClientSilence = options.waitForClientSilence
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -166,7 +173,13 @@ export class ControlHandler {
                     session_id: this.sessionId,
                     hard_stop_seconds: this.hardStopSeconds ?? 0,
                 })
-                this.endSession('timeout', 'timeout')
+                void this.waitForClientSilence(() => {
+                    log.warn('client still speaking at the hard stop deadline, ending anyway', {
+                        session_id: this.sessionId,
+                    })
+                }).then(() => {
+                    this.endSession('timeout', 'timeout')
+                })
             }, this.hardStopSeconds * 1000)
         }
     }

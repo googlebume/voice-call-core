@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { initializeLogger } from '../node_modules/@livekit/agents/dist/log.js'
 import { createRealtimeModel } from './realtime-model.js'
 import type { AgentSessionConfig } from './session-config.js'
+import type { WorkerConfig } from './config.js'
 
 const baseConfig: AgentSessionConfig = {
     sessionId: 's1',
@@ -34,6 +35,27 @@ const baseConfig: AgentSessionConfig = {
     previousResumeLines: [],
 }
 
+const baseWorker: WorkerConfig = {
+    voiceOrchUrl: 'http://localhost:6014',
+    internalToken: 'a'.repeat(32),
+    realtimeModelFallback: 'gpt-realtime-2',
+    transcribeModelFallback: 'gpt-4o-mini-transcribe',
+    defaultVoice: 'marin',
+    temperature: 0.8,
+    speed: 1.0,
+    vadSilenceMs: 500,
+    vadPrefixPaddingMs: 300,
+    geminiStartSensitivity: 'low',
+    geminiEndSensitivity: 'low',
+    geminiMinSilenceMs: 1_500,
+    geminiContextTriggerTokens: 16_000,
+    httpPort: 6026,
+    idleProcesses: 1,
+    loadThreshold: 0.75,
+    requestTimeoutMs: 10_000,
+    kbLookupTimeoutMs: 1200,
+}
+
 afterEach(() => {
     process.env['OPENAI_API_KEY'] = 'test-openai-key'
     delete process.env['GEMINI_API_KEY']
@@ -45,7 +67,7 @@ describe('createRealtimeModel', () => {
     test('keeps OpenAI realtime options unchanged', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['OPENAI_API_KEY'] = 'test-openai-key'
-        const handle = createRealtimeModel(baseConfig)
+        const handle = createRealtimeModel(baseConfig, baseWorker)
         const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
 
         expect(handle.provider).toBe('openai')
@@ -66,7 +88,7 @@ describe('createRealtimeModel', () => {
         })
     })
 
-    test('passes Gemini language and VAD from persona config', () => {
+    test('uses Gemini server activity boundaries for streaming transcription', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['GEMINI_API_KEY'] = 'test-gemini-key'
         const handle = createRealtimeModel({
@@ -77,7 +99,7 @@ describe('createRealtimeModel', () => {
             transcribeModel: '',
             vadSilenceMs: 700,
             vadPrefixPaddingMs: 250,
-        })
+        }, baseWorker)
         const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
 
         expect(handle.provider).toBe('gemini')
@@ -91,10 +113,15 @@ describe('createRealtimeModel', () => {
         expect(options['outputAudioTranscription']).toEqual({})
         expect(options['realtimeInputConfig']).toEqual({
             automaticActivityDetection: {
-                silenceDurationMs: 700,
+                silenceDurationMs: 1_500,
                 prefixPaddingMs: 250,
-                endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+                startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+                endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
             },
+        })
+        expect(options['contextWindowCompression']).toEqual({
+            slidingWindow: {},
+            triggerTokens: '16000',
         })
         expect(options['thinkingConfig']).toEqual({ thinkingBudget: 0 })
         expect(options['speed']).toBeUndefined()
@@ -109,10 +136,27 @@ describe('createRealtimeModel', () => {
             ...baseConfig,
             provider: 'gemini',
             realtimeModel: 'gemini-3.1-flash-native-audio-preview',
-        })
+        }, baseWorker)
         const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
 
         expect(options['thinkingConfig']).toEqual({ thinkingLevel: 'MINIMAL' })
+    })
+
+    test('keeps a long Gemini utterance open across natural pauses', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-live-2.5-flash-preview',
+            vadSilenceMs: 350,
+        }, baseWorker)
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+        const input = options['realtimeInputConfig'] as {
+            automaticActivityDetection: { silenceDurationMs: number }
+        }
+
+        expect(input.automaticActivityDetection.silenceDurationMs).toBe(1_500)
     })
 
     test('maps different locales to different Gemini language codes', () => {
@@ -124,13 +168,13 @@ describe('createRealtimeModel', () => {
             provider: 'gemini',
             realtimeModel: 'gemini-live-2.5-flash-preview',
             locale: 'uk',
-        })
+        }, baseWorker)
         const de = createRealtimeModel({
             ...baseConfig,
             provider: 'gemini',
             realtimeModel: 'gemini-live-2.5-flash-preview',
             locale: 'de',
-        })
+        }, baseWorker)
 
         const ukOpts = (uk.llm as { _options?: Record<string, unknown> })._options ?? {}
         const deOpts = (de.llm as { _options?: Record<string, unknown> })._options ?? {}
@@ -144,7 +188,7 @@ describe('createRealtimeModel', () => {
             ...baseConfig,
             provider: 'gemini',
             realtimeModel: 'gemini-live-2.5-flash-preview',
-        })
+        }, baseWorker)
 
         const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
         expect(options['apiKey']).toBe('test-gemini-alias-key')
@@ -156,7 +200,108 @@ describe('createRealtimeModel', () => {
                 ...baseConfig,
                 provider: 'gemini',
                 realtimeModel: 'gemini-live-2.5-flash-preview',
-            }),
+            }, baseWorker),
         ).toThrow('one of GEMINI_API_KEY, AI_GEMINI_API_KEY, or GOOGLE_GENAI_API_KEY is required')
+    })
+
+    test('default Gemini configuration sets LOW start and end of speech sensitivity', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel(
+            { ...baseConfig, provider: 'gemini', realtimeModel: 'gemini-live-2.5-flash-preview' },
+            baseWorker,
+        )
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+        const input = options['realtimeInputConfig'] as {
+            automaticActivityDetection: {
+                startOfSpeechSensitivity: string
+                endOfSpeechSensitivity: string
+            }
+        }
+
+        expect(input.automaticActivityDetection.startOfSpeechSensitivity).toBe(
+            'START_SENSITIVITY_LOW',
+        )
+        expect(input.automaticActivityDetection.endOfSpeechSensitivity).toBe(
+            'END_SENSITIVITY_LOW',
+        )
+    })
+
+    test('geminiStartSensitivity=high returns START_SENSITIVITY_HIGH', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel(
+            { ...baseConfig, provider: 'gemini', realtimeModel: 'gemini-live-2.5-flash-preview' },
+            { ...baseWorker, geminiStartSensitivity: 'high' },
+        )
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+        const input = options['realtimeInputConfig'] as {
+            automaticActivityDetection: { startOfSpeechSensitivity: string }
+        }
+
+        expect(input.automaticActivityDetection.startOfSpeechSensitivity).toBe(
+            'START_SENSITIVITY_HIGH',
+        )
+    })
+
+    test('silenceDurationMs is the max of the persona VAD value and geminiMinSilenceMs', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+
+        const short = createRealtimeModel(
+            {
+                ...baseConfig,
+                provider: 'gemini',
+                realtimeModel: 'gemini-live-2.5-flash-preview',
+                vadSilenceMs: 500,
+            },
+            baseWorker,
+        )
+        const long = createRealtimeModel(
+            {
+                ...baseConfig,
+                provider: 'gemini',
+                realtimeModel: 'gemini-live-2.5-flash-preview',
+                vadSilenceMs: 2_000,
+            },
+            baseWorker,
+        )
+
+        const shortOptions = (short.llm as { _options?: Record<string, unknown> })._options ?? {}
+        const longOptions = (long.llm as { _options?: Record<string, unknown> })._options ?? {}
+        const shortInput = shortOptions['realtimeInputConfig'] as {
+            automaticActivityDetection: { silenceDurationMs: number }
+        }
+        const longInput = longOptions['realtimeInputConfig'] as {
+            automaticActivityDetection: { silenceDurationMs: number }
+        }
+
+        expect(shortInput.automaticActivityDetection.silenceDurationMs).toBe(1_500)
+        expect(longInput.automaticActivityDetection.silenceDurationMs).toBe(2_000)
+    })
+
+    test('contextWindowCompression is passed with slidingWindow and string triggerTokens', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel(
+            { ...baseConfig, provider: 'gemini', realtimeModel: 'gemini-live-2.5-flash-preview' },
+            { ...baseWorker, geminiContextTriggerTokens: 20_000 },
+        )
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['contextWindowCompression']).toEqual({
+            slidingWindow: {},
+            triggerTokens: '20000',
+        })
+    })
+
+    test('the OpenAI branch does not receive any Gemini field', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(baseConfig, baseWorker)
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['realtimeInputConfig']).toBeUndefined()
+        expect(options['contextWindowCompression']).toBeUndefined()
     })
 })

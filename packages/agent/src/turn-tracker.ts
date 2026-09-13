@@ -33,6 +33,9 @@ export class TurnTracker {
     // its audio inside the previous speaker's window. Starts are queued instead
     // and each final takes the oldest one that has not been reported yet.
     private readonly utteranceStarts = new Map<VoiceTurnSpeaker, UtteranceStart[]>()
+    /** Who the most recently reported turn belonged to - tells a trailing fragment of the
+     * same utterance apart from an unrelated later turn that just never got its own mark. */
+    private lastReportedSpeaker: VoiceTurnSpeaker | null = null
     private readonly publisher: Publisher
     private readonly config: WorkerConfig
     private readonly sessionId: string
@@ -121,9 +124,15 @@ export class TurnTracker {
         }
 
         const current = starts[0]
-        if (current === undefined) {
-            // No VAD transition was ever seen: the text arrived before the audio
-            // did, and "now" is then the closest thing to its start.
+        // A stale mark is still fine to reuse for a trailing fragment of the very same
+        // utterance - nothing else has been reported since. It stops being fine the
+        // moment a turn from the OTHER speaker was reported in between: at that point it
+        // belongs to an earlier, unrelated turn (the provider can deliver a reply's text
+        // with no speech-start event of its own - no audio ever played for it), and
+        // reusing it would give two different turns the exact same timecode.
+        const staleAcrossSpeakers =
+            current !== undefined && current.reported && this.lastReportedSpeaker !== speaker
+        if (current === undefined || staleAcrossSpeakers) {
             return this.publisher.currentOffsetMs()
         }
 
@@ -231,6 +240,7 @@ export class TurnTracker {
 
     private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string): void {
         const offsetMs = this.takeTurnStartMs(speaker)
+        this.lastReportedSpeaker = speaker
         const isResumeReaction = speaker === 'client' && this.resumeReactionPending
         if (isResumeReaction) {
             this.resumeReactionPending = false

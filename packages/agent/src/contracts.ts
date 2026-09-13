@@ -1,6 +1,7 @@
 export const VOICE_TOPIC_TRANSCRIPT = 'trainer.transcript'
 export const VOICE_TOPIC_STATE = 'trainer.state'
 export const VOICE_TOPIC_CONTROL = 'trainer.control'
+export const VOICE_TOPIC_BROWSER_READY = 'trainer.browser-ready'
 
 export type VoiceTurnSpeaker = 'manager' | 'client'
 export type VoiceEndReason = 'user_hangup' | 'agent_hangup' | 'timeout' | 'error'

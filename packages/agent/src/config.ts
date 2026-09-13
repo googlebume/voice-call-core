@@ -8,6 +8,10 @@ export interface WorkerConfig {
     speed: number
     vadSilenceMs: number
     vadPrefixPaddingMs: number
+    geminiStartSensitivity: 'high' | 'low'
+    geminiEndSensitivity: 'high' | 'low'
+    geminiMinSilenceMs: number
+    geminiContextTriggerTokens: number
     httpPort: number
     idleProcesses: number
     loadThreshold: number
@@ -37,6 +41,11 @@ function readNumber(name: string, fallback: number, missing: string[]): number {
     return parsed
 }
 
+function readSensitivity(name: string, fallback: 'high' | 'low'): 'high' | 'low' {
+    const raw = process.env[name]?.trim().toLowerCase()
+    return raw === 'high' || raw === 'low' ? raw : fallback
+}
+
 export function loadConfig(): WorkerConfig {
     const missing: string[] = []
 
@@ -56,6 +65,14 @@ export function loadConfig(): WorkerConfig {
     const speed = readNumber('OPENAI_REALTIME_SPEED', 1.0, missing)
     const vadSilenceMs = readNumber('OPENAI_VAD_SILENCE_MS', 500, missing)
     const vadPrefixPaddingMs = readNumber('OPENAI_VAD_PREFIX_PADDING_MS', 300, missing)
+    const geminiStartSensitivity = readSensitivity('AGENT_GEMINI_START_SENSITIVITY', 'high')
+    const geminiEndSensitivity = readSensitivity('AGENT_GEMINI_END_SENSITIVITY', 'high')
+    const geminiMinSilenceMs = readNumber('AGENT_GEMINI_MIN_SILENCE_MS', 1_500, missing)
+    const geminiContextTriggerTokens = readNumber(
+        'AGENT_GEMINI_CONTEXT_TRIGGER_TOKENS',
+        16_000,
+        missing,
+    )
     const httpPort = readNumber('AGENT_WORKER_HTTP_PORT', 6026, missing)
     const idleProcesses = readNumber('AGENT_WORKER_IDLE_PROCESSES', 1, missing)
     const loadThreshold = readNumber('AGENT_WORKER_LOAD_THRESHOLD', 0.75, missing)
@@ -82,6 +99,14 @@ export function loadConfig(): WorkerConfig {
         missing.push('OPENAI_VAD_SILENCE_MS (must be in [100, 2000])')
     }
 
+    if (geminiMinSilenceMs < 500 || geminiMinSilenceMs > 5000) {
+        missing.push('AGENT_GEMINI_MIN_SILENCE_MS (must be in [500, 5000])')
+    }
+
+    if (geminiContextTriggerTokens < 4000 || geminiContextTriggerTokens > 100000) {
+        missing.push('AGENT_GEMINI_CONTEXT_TRIGGER_TOKENS (must be in [4000, 100000])')
+    }
+
     if (httpPort < 1024 || httpPort > 65535) {
         missing.push('AGENT_WORKER_HTTP_PORT (must be in [1024, 65535])')
     }
@@ -104,6 +129,10 @@ export function loadConfig(): WorkerConfig {
         speed,
         vadSilenceMs,
         vadPrefixPaddingMs,
+        geminiStartSensitivity,
+        geminiEndSensitivity,
+        geminiMinSilenceMs,
+        geminiContextTriggerTokens,
         httpPort,
         idleProcesses,
         loadThreshold,
