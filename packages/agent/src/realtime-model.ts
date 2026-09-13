@@ -7,10 +7,16 @@ import { buildInputAudioTranscription } from './transcription.js'
 
 export type RealtimeProvider = 'openai' | 'gemini'
 
+export function supportsContextOnlyInstructions(provider: RealtimeProvider): boolean {
+    return provider !== 'gemini'
+}
+
 export interface RealtimeModelHandle {
     llm: openai.realtime.RealtimeModel | google.realtime.RealtimeModel
     provider: RealtimeProvider
     model: string
+    canGenerateReply: boolean
+    sendRealtimeText: (text: string) => boolean
 }
 
 function geminiStartSensitivity(value: WorkerConfig['geminiStartSensitivity']): StartSensitivity {
@@ -76,46 +82,49 @@ export function createRealtimeModel(
                 'one of GEMINI_API_KEY, AI_GEMINI_API_KEY, or GOOGLE_GENAI_API_KEY is required to create Gemini RealtimeModel',
             )
         }
+        const llm = new google.realtime.RealtimeModel({
+            apiKey,
+            model: cfg.realtimeModel,
+            voice: cfg.realtimeVoice,
+            temperature: cfg.temperature,
+            // Gemini Live receives its setup together with the WebSocket handshake.  The
+            // generic AgentSession instruction update happens afterwards and can be lost
+            // when the first generation races that update, leaving an agent-first call
+            // with neither a prompt nor a reply.  Supplying it here makes the opening turn
+            // part of the initial Live configuration.
+            instructions: cfg.systemPrompt,
+            // Мова прибита до локалі сесії - той самий захист, що на OpenAI:
+            // без неї STT на коротких репліках вигадує мову поза локалізацією.
+            language: geminiLanguage(cfg.locale),
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            thinkingConfig: geminiThinkingConfig(cfg.realtimeModel),
+            // Gemini's own detector is materially better at streaming transcription than a
+            // local VAD, especially across quiet Ukrainian syllables. Its activity must
+            // retain the default interruption behaviour: if a server endpoint is premature
+            // and the manager keeps talking, Gemini has to cancel that reply and accept the
+            // continuing speech instead of getting stuck in a text-only generation.
+            realtimeInputConfig: {
+                automaticActivityDetection: {
+                    silenceDurationMs: Math.max(cfg.vadSilenceMs, worker.geminiMinSilenceMs),
+                    prefixPaddingMs: cfg.vadPrefixPaddingMs,
+                    startOfSpeechSensitivity: geminiStartSensitivity(
+                        worker.geminiStartSensitivity,
+                    ),
+                    endOfSpeechSensitivity: geminiEndSensitivity(worker.geminiEndSensitivity),
+                },
+            },
+            contextWindowCompression: {
+                slidingWindow: {},
+                triggerTokens: String(worker.geminiContextTriggerTokens),
+            },
+        })
         return {
-            llm: new google.realtime.RealtimeModel({
-                apiKey,
-                model: cfg.realtimeModel,
-                voice: cfg.realtimeVoice,
-                temperature: cfg.temperature,
-                // Gemini Live receives its setup together with the WebSocket handshake.  The
-                // generic AgentSession instruction update happens afterwards and can be lost
-                // when the first generation races that update, leaving an agent-first call
-                // with neither a prompt nor a reply.  Supplying it here makes the opening turn
-                // part of the initial Live configuration.
-                instructions: cfg.systemPrompt,
-                // Мова прибита до локалі сесії - той самий захист, що на OpenAI:
-                // без неї STT на коротких репліках вигадує мову поза локалізацією.
-                language: geminiLanguage(cfg.locale),
-                inputAudioTranscription: {},
-                outputAudioTranscription: {},
-                thinkingConfig: geminiThinkingConfig(cfg.realtimeModel),
-                // Gemini's own detector is materially better at streaming transcription than a
-                // local VAD, especially across quiet Ukrainian syllables. Its activity must
-                // retain the default interruption behaviour: if a server endpoint is premature
-                // and the manager keeps talking, Gemini has to cancel that reply and accept the
-                // continuing speech instead of getting stuck in a text-only generation.
-                realtimeInputConfig: {
-                    automaticActivityDetection: {
-                        silenceDurationMs: Math.max(cfg.vadSilenceMs, worker.geminiMinSilenceMs),
-                        prefixPaddingMs: cfg.vadPrefixPaddingMs,
-                        startOfSpeechSensitivity: geminiStartSensitivity(
-                            worker.geminiStartSensitivity,
-                        ),
-                        endOfSpeechSensitivity: geminiEndSensitivity(worker.geminiEndSensitivity),
-                    },
-                },
-                contextWindowCompression: {
-                    slidingWindow: {},
-                    triggerTokens: String(worker.geminiContextTriggerTokens),
-                },
-            }),
+            llm,
             provider: 'gemini',
             model: cfg.realtimeModel,
+            canGenerateReply: llm.capabilities.midSessionChatCtxUpdate === true,
+            sendRealtimeText: (text: string): boolean => llm.sendRealtimeText(text),
         }
     }
     const apiKey = process.env['OPENAI_API_KEY']
@@ -140,5 +149,5 @@ export function createRealtimeModel(
             prefix_padding_ms: cfg.vadPrefixPaddingMs,
             silence_duration_ms: cfg.vadSilenceMs,
         },
-    }), provider: 'openai', model: cfg.realtimeModel }
+    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, sendRealtimeText: (): boolean => false }
 }

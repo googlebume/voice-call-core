@@ -162,8 +162,18 @@ export function pacingPhaseToNudge(phase: PacingPhase): NudgeTrigger | null {
 export function createNudgeDeliverer(
     agent: voice.Agent,
     baseInstructions: string,
-    locale: AgentLocale = AGENT_LOCALE_DEFAULT,
+    locale: AgentLocale,
+    contextOnlyDelivery: boolean,
 ): (text: string) => Promise<void> {
+    if (!contextOnlyDelivery) {
+        let skippedLogged = false
+        return async (): Promise<void> => {
+            if (!skippedLogged) {
+                skippedLogged = true
+                log.info('context-only instructions are skipped for this realtime provider')
+            }
+        }
+    }
     let deliveryUnavailableLogged = false
 
     return async (text: string): Promise<void> => {

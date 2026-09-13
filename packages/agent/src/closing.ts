@@ -1,72 +1,83 @@
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 
-// Pure state machine for post-deadline call closing; tested without timers or a model.
+export type ClosingPhase = 'open' | 'closing'
 
-export type ClosingPhase = 'open' | 'closing' | 'expired'
-
-export type ClosingAction =
-    /** Nothing to do at this tick. */
-    | { kind: 'none' }
-    /** Tell the client to start landing the call; speak now if the line is quiet. */
-    | { kind: 'wrap_up'; attempt: number }
-    /** The grace window is spent - end the call. */
-    | { kind: 'hard_stop' }
+export type ClosingAction = { kind: 'none' } | { kind: 'wrap_up'; attempt: number }
 
 export interface ClosingPolicy {
-    /** When the client must start closing. Zero disables the whole regime (free training). */
     wrapUpAfterSeconds: number
-    /** Absolute ceiling; the call is ended here no matter what. */
-    hardStopSeconds: number
-    /** How often to repeat the closing push while the call is still going. */
+    overtimeAfterSeconds: number
+    endBySeconds: number
     escalateEverySeconds?: number
+    finalRepeatSeconds?: number
 }
 
 const DEFAULT_ESCALATE_EVERY_SECONDS = 30
 
+const DEFAULT_FINAL_REPEAT_SECONDS = 10
+
+const WRAP_UP_LADDER: readonly number[] = [0, 0.4, 0.75]
+
 export class ClosingSupervisor {
     private readonly wrapUpAfterSeconds: number
-    private readonly hardStopSeconds: number
+    private readonly overtimeAfterSeconds: number
+    private readonly endBySeconds: number
     private readonly escalateEverySeconds: number
+    private readonly finalRepeatSeconds: number
     private attempts = 0
     private lastPushAtSeconds: number | null = null
-    private stopped = false
 
     constructor(policy: ClosingPolicy) {
         this.wrapUpAfterSeconds = policy.wrapUpAfterSeconds
-        this.hardStopSeconds = policy.hardStopSeconds
+        this.overtimeAfterSeconds = policy.overtimeAfterSeconds
+        this.endBySeconds = policy.endBySeconds
         this.escalateEverySeconds = policy.escalateEverySeconds ?? DEFAULT_ESCALATE_EVERY_SECONDS
+        this.finalRepeatSeconds = policy.finalRepeatSeconds ?? DEFAULT_FINAL_REPEAT_SECONDS
     }
 
     get phase(): ClosingPhase {
-        if (this.stopped) {
-            return 'expired'
-        }
         return this.attempts > 0 ? 'closing' : 'open'
     }
 
-    /** True once the call is past its planned length - the point where overtime starts. */
+    isPastEndBy(elapsedSeconds: number): boolean {
+        return this.endBySeconds > this.wrapUpAfterSeconds && elapsedSeconds >= this.endBySeconds
+    }
+
     isOvertime(elapsedSeconds: number): boolean {
-        return this.wrapUpAfterSeconds > 0 && elapsedSeconds >= this.wrapUpAfterSeconds
+        return this.overtimeAfterSeconds > 0 && elapsedSeconds >= this.overtimeAfterSeconds
     }
 
     check(elapsedSeconds: number): ClosingAction {
-        if (this.stopped) {
-            return { kind: 'none' }
-        }
-        if (this.hardStopSeconds > 0 && elapsedSeconds >= this.hardStopSeconds) {
-            this.stopped = true
-            return { kind: 'hard_stop' }
-        }
         if (this.wrapUpAfterSeconds <= 0 || elapsedSeconds < this.wrapUpAfterSeconds) {
             return { kind: 'none' }
         }
-        if (
-            this.lastPushAtSeconds !== null &&
-            elapsedSeconds - this.lastPushAtSeconds < this.escalateEverySeconds
-        ) {
+        if (this.endBySeconds <= this.wrapUpAfterSeconds) {
+            return this.repeatEvery(elapsedSeconds, this.escalateEverySeconds)
+        }
+        if (this.attempts >= WRAP_UP_LADDER.length) {
+            return this.repeatEvery(elapsedSeconds, this.finalRepeatSeconds)
+        }
+        const due = this.dueLadderSteps(elapsedSeconds)
+        if (due <= this.attempts) {
             return { kind: 'none' }
         }
+        this.attempts = due - 1
+        return this.push(elapsedSeconds)
+    }
 
+    private dueLadderSteps(elapsedSeconds: number): number {
+        const span = this.endBySeconds - this.wrapUpAfterSeconds
+        return WRAP_UP_LADDER.filter((step) => elapsedSeconds >= this.wrapUpAfterSeconds + span * step).length
+    }
+
+    private repeatEvery(elapsedSeconds: number, intervalSeconds: number): ClosingAction {
+        if (this.lastPushAtSeconds !== null && elapsedSeconds - this.lastPushAtSeconds < intervalSeconds) {
+            return { kind: 'none' }
+        }
+        return this.push(elapsedSeconds)
+    }
+
+    private push(elapsedSeconds: number): ClosingAction {
         this.lastPushAtSeconds = elapsedSeconds
         this.attempts += 1
         return { kind: 'wrap_up', attempt: this.attempts }
@@ -76,48 +87,48 @@ export class ClosingSupervisor {
 // Wrap-up instructions: land the call, invent a personal reason to leave, no fixed script.
 export const WRAP_UP_INSTRUCTIONS: Record<AgentLocale, readonly string[]> = {
     uk: [
-        'Відведений на цю розмову час вичерпано. Почни завершувати, але НЕ завершуй дзвінок цією ' +
+        'Час розмови добігає кінця. Почни підводити розмову до завершення, але НЕ завершуй дзвінок цією ' +
             'реплікою: спитай, що менеджер не встиг сказати, і дай йому відповісти. Якщо менеджер ' +
             'мовчить - говори першим.',
-        'Час вичерпано вже давно. Скажи, що тобі треба йти, і назви свою побутову причину - придумай ' +
+        'Час розмови майже вичерпано. Скажи, що тобі скоро треба йти, і назви свою побутову причину - придумай ' +
             'її сам і щоразу іншу (інший дзвінок, кличуть у справах, нарада, кінець робочого дня, ' +
             'треба порадитися зі своїми). Причина - твоя людська обставина, а не докір менеджеру: ' +
             'ніколи не кажи, що завершуєш через брак фактів чи слабкі аргументи. Попроси підсумувати ' +
             'домовлене одним реченням і дочекайся відповіді - дзвінок ще не завершуй.',
         'Тепер завершуй: домовляй прощання своїми словами, тримаючись причини, яку вже назвав, і аж ' +
-            'після того, як вимовив останню репліку до кінця, заверши дзвінок.',
+            'після того, як вимовив останню репліку до кінця, заверши дзвінок. Не чекай згоди менеджера й не продовжуй переговори.',
     ],
     en: [
-        'The time allocated for this conversation has expired. Start wrapping up, but do NOT end the ' +
+        'The time for this conversation is running out. Start leading it to a close, but do NOT end the ' +
             'call with this remark: ask what the manager has not had time to say, and let them reply. ' +
             'If the manager is silent, speak first.',
-        'Time has been up for a while. Say that you need to go and give your everyday reason - invent ' +
+        'Time is almost up. Say that you need to go soon and give your everyday reason - invent ' +
             'it yourself and make it different each time (another call, called away on business, a meeting, ' +
             'end of the working day, need to consult your team). The reason is your personal circumstance, ' +
             'not a reproach to the manager: never say that you are ending due to lack of facts or weak ' +
             'arguments. Ask to summarize what was agreed in one sentence and wait for the reply - do not ' +
             'end the call yet.',
         'Now wrap up: say goodbye in your own words, sticking to the reason you already gave, and only ' +
-            'after you have spoken the last remark to the end, end the call.',
+            'after you have spoken the last remark to the end, end the call. Do not wait for the manager to agree and do not keep negotiating.',
     ],
     fr: [
-        'Le temps alloué à cette conversation est écoulé. Commence à conclure, mais ne termine PAS l’appel ' +
+        'Le temps de cette conversation touche à sa fin. Commence à conclure, mais ne termine PAS l’appel ' +
             'avec cette réplique : demande ce que le manager n’a pas eu le temps de dire et laisse-le ' +
             'répondre. Si le manager est silencieux, parle en premier.',
-        'Le temps est écoulé depuis un moment. Dis que tu dois y aller et donne une raison du quotidien - ' +
+        'Le temps est presque écoulé. Dis que tu dois bientôt y aller et donne une raison du quotidien - ' +
             'invente-la toi-même et change à chaque fois (un autre appel, appelé pour affaires, une réunion, ' +
             'fin de journée, besoin d’en discuter avec tes collègues). La raison est ta propre circonstance, ' +
             'pas un reproche au manager : ne dis jamais que tu termines par manque de faits ou par manque ' +
             'd’arguments solides. Demande de résumer l’accord en une phrase et attends la réponse - ne ' +
             'termine pas encore l’appel.',
         'Maintenant conclus : fais tes adieux avec tes propres mots, en restant fidèle à la raison déjà ' +
-            'donnée, et seulement après avoir prononcé la dernière réplique jusqu’au bout, termine l’appel.',
+            'donnée, et seulement après avoir prononcé la dernière réplique jusqu’au bout, termine l’appel. N’attends pas l’accord du manager et ne continue pas à négocier.',
     ],
     de: [
-        'Die für dieses Gespräch vorgesehene Zeit ist abgelaufen. Beginne mit dem Abschluss, aber beende ' +
+        'Die Zeit für dieses Gespräch geht zu Ende. Beginne mit dem Abschluss, aber beende ' +
             'das Telefonat NICHT mit dieser Äußerung: Frage, was der Manager noch nicht sagen konnte, und ' +
             'lass ihn antworten. Wenn der Manager schweigt, sprich zuerst.',
-        'Die Zeit ist schon längst abgelaufen. Sag, dass du gehen musst, und nenne einen alltäglichen Grund - ' +
+        'Die Zeit ist fast abgelaufen. Sag, dass du bald gehen musst, und nenne einen alltäglichen Grund - ' +
             'erfinde ihn selbst und jedes Mal einen anderen (anderer Anruf, dringende Angelegenheit, ' +
             'Meeting, Feierabend, Rücksprache mit Kollegen erforderlich). Der Grund ist dein persönlicher ' +
             'Umstand, kein Vorwurf an den Manager: Sag niemals, dass du wegen fehlender Fakten oder schwacher ' +
@@ -125,32 +136,32 @@ export const WRAP_UP_INSTRUCTIONS: Record<AgentLocale, readonly string[]> = {
             'die Antwort - beende das Telefonat noch nicht.',
         'Jetzt beende das Gespräch: Verabschiede dich mit deinen eigenen Worten, bleibe bei dem bereits ' +
             'genannten Grund, und beende das Telefonat erst, nachdem du die letzte Äußerung vollständig ' +
-            'ausgesprochen hast.',
+            'ausgesprochen hast. Warte nicht auf die Zustimmung des Managers und verhandle nicht weiter.',
     ],
     it: [
-        'Il tempo assegnato a questa conversazione è scaduto. Inizia a concludere, ma NON terminare la ' +
+        'Il tempo per questa conversazione sta per finire. Inizia a concludere, ma NON terminare la ' +
             'chiamata con questa battuta: chiedi cosa il manager non ha fatto in tempo a dire e lascialo ' +
             'rispondere. Se il manager tace, parla per primo.',
-        'Il tempo è scaduto da tempo. Di’ che devi andare e fornisci una motivazione quotidiana - ' +
+        'Il tempo è quasi scaduto. Di’ che devi andare a breve e fornisci una motivazione quotidiana - ' +
             'inventala tu stesso e ogni volta diversa (un’altra chiamata, chiamato per lavoro, una riunione, ' +
             'fine giornata lavorativa, necessità di confrontarsi con i colleghi). La motivazione è una tua ' +
             'circostanza personale, non un rimprovero al manager: non dire mai che stai terminando per ' +
             'mancanza di fatti o argomentazioni deboli. Chiedi di riassumere quanto concordato in una frase ' +
             'e attendi la risposta - non terminare ancora la chiamata.',
         'Ora concludi: saluta con parole tue, attenendoti alla motivazione già data, e termina la ' +
-            'chiamata solo dopo aver pronunciato l’ultima battuta fino alla fine.',
+            'chiamata solo dopo aver pronunciato l’ultima battuta fino alla fine. Non aspettare il consenso del manager e non continuare a trattare.',
     ],
     es: [
-        'El tiempo asignado para esta conversación se ha agotado. Empieza a cerrar, pero NO termines la ' +
+        'El tiempo de esta conversación se está acabando. Empieza a cerrar, pero NO termines la ' +
             'llamada con esta réplica: pregunta qué no tuvo tiempo de decir el gerente y déjale responder. ' +
             'Si el gerente está en silencio, habla primero.',
-        'El tiempo se ha agotado hace rato. Di que tienes que irte y da una razón cotidiana - invéntala ' +
+        'El tiempo casi se ha agotado. Di que tienes que irte pronto y da una razón cotidiana - invéntala ' +
             'tú mismo y distinta cada vez (otra llamada, te llaman por trabajo, una reunión, fin de la jornada ' +
             'laboral, consultar con tu equipo). La razón es tu circunstancia personal, no un reproche al ' +
             'gerente: nunca digas que terminas por falta de datos o argumentos débiles. Pide que resuma lo ' +
             'acordado en una frase y espera la respuesta - todavía no termines la llamada.',
         'Ahora termina: despídete con tus propias palabras, manteniéndote en la razón ya mencionada, y solo ' +
-            'después de haber dicho la última réplica hasta el final, termina la llamada.',
+            'después de haber dicho la última réplica hasta el final, termina la llamada. No esperes a que el gerente esté de acuerdo y no sigas negociando.',
     ],
 }
 

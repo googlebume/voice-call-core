@@ -1,67 +1,91 @@
 import { describe, expect, test } from 'bun:test'
 import { ClosingSupervisor, wrapUpInstruction } from './closing.js'
 
-const POLICY = { wrapUpAfterSeconds: 120, hardStopSeconds: 180, escalateEverySeconds: 30 }
+const POLICY = { wrapUpAfterSeconds: 48, overtimeAfterSeconds: 60, endBySeconds: 70 }
 
 describe('ClosingSupervisor', () => {
-    test('stays out of the way before the planned time is spent', () => {
+    test('stays out of the way until the timer turns yellow', () => {
         const supervisor = new ClosingSupervisor(POLICY)
 
         expect(supervisor.check(0).kind).toBe('none')
-        expect(supervisor.check(119).kind).toBe('none')
+        expect(supervisor.check(47).kind).toBe('none')
         expect(supervisor.phase).toBe('open')
     })
 
-    test('pushes the client to close once the planned time is up', () => {
+    test('starts landing the call at the wrap-up point', () => {
         const supervisor = new ClosingSupervisor(POLICY)
 
-        expect(supervisor.check(120)).toEqual({ kind: 'wrap_up', attempt: 1 })
+        expect(supervisor.check(48)).toEqual({ kind: 'wrap_up', attempt: 1 })
         expect(supervisor.phase).toBe('closing')
     })
 
-    test('escalates on its own schedule, not on every tick', () => {
+    test('reaches the final step before the end-by deadline', () => {
+        const supervisor = new ClosingSupervisor(POLICY)
+        const pushes: number[] = []
+
+        for (let second = 0; second <= 70; second += 1) {
+            if (supervisor.check(second).kind === 'wrap_up') {
+                pushes.push(second)
+            }
+        }
+
+        expect(pushes).toEqual([48, 57, 65])
+    })
+
+    test('keeps insisting on the final step and never ends the call itself', () => {
         const supervisor = new ClosingSupervisor(POLICY)
 
+        supervisor.check(48)
+        supervisor.check(57)
+        supervisor.check(65)
+        expect(supervisor.check(70).kind).toBe('none')
+        expect(supervisor.check(75)).toEqual({ kind: 'wrap_up', attempt: 4 })
+        expect(supervisor.check(84).kind).toBe('none')
+        expect(supervisor.check(85)).toEqual({ kind: 'wrap_up', attempt: 5 })
+        expect(wrapUpInstruction(5)).toBe(wrapUpInstruction(3))
+    })
+
+    test('jumps straight to the step that is due after a resume instead of replaying the ladder', () => {
+        const supervisor = new ClosingSupervisor({ wrapUpAfterSeconds: 1, overtimeAfterSeconds: 1, endBySeconds: 20 })
+
+        expect(supervisor.check(18)).toEqual({ kind: 'wrap_up', attempt: 3 })
+        expect(supervisor.check(19).kind).toBe('none')
+        expect(supervisor.check(28)).toEqual({ kind: 'wrap_up', attempt: 4 })
+    })
+
+    test('knows when the end-by deadline has passed', () => {
+        const supervisor = new ClosingSupervisor(POLICY)
+
+        expect(supervisor.isPastEndBy(69)).toBe(false)
+        expect(supervisor.isPastEndBy(70)).toBe(true)
+        expect(new ClosingSupervisor({ wrapUpAfterSeconds: 120, overtimeAfterSeconds: 120, endBySeconds: 0 }).isPastEndBy(900)).toBe(false)
+    })
+
+    test('falls back to periodic escalation without an end-by deadline', () => {
+        const supervisor = new ClosingSupervisor({
+            wrapUpAfterSeconds: 120,
+            overtimeAfterSeconds: 120,
+            endBySeconds: 0,
+            escalateEverySeconds: 30,
+        })
+
         expect(supervisor.check(120).kind).toBe('wrap_up')
-        // The caller ticks every few seconds; only the escalation interval may push again.
         expect(supervisor.check(135).kind).toBe('none')
         expect(supervisor.check(150)).toEqual({ kind: 'wrap_up', attempt: 2 })
     })
 
-    test('never cuts a course call off, however long it runs', () => {
-        // A course call has no ceiling: the client keeps being pushed to land it, and only the
-        // client or the manager ends it.
-        const supervisor = new ClosingSupervisor({ wrapUpAfterSeconds: 120, escalateEverySeconds: 30, hardStopSeconds: 0 })
-
-        expect(supervisor.check(120).kind).toBe('wrap_up')
-        expect(supervisor.check(600).kind).toBe('wrap_up')
-        expect(supervisor.check(3600).kind).toBe('wrap_up')
-    })
-
-    test('still honours a ceiling when one is given', () => {
+    test('reports overtime only past the planned length, not from the wrap-up point', () => {
         const supervisor = new ClosingSupervisor(POLICY)
 
-        supervisor.check(120)
-        expect(supervisor.check(180)).toEqual({ kind: 'hard_stop' })
-        expect(supervisor.phase).toBe('expired')
-        // Nothing follows a hard stop - the session is already ending.
-        expect(supervisor.check(200).kind).toBe('none')
+        expect(supervisor.isOvertime(50)).toBe(false)
+        expect(supervisor.isOvertime(60)).toBe(true)
     })
 
-    test('never forces a close when the session has no planned length', () => {
-        const supervisor = new ClosingSupervisor({ wrapUpAfterSeconds: 0, hardStopSeconds: 720 })
+    test('free training wraps up without ever being overtime', () => {
+        const supervisor = new ClosingSupervisor({ wrapUpAfterSeconds: 576, overtimeAfterSeconds: 0, endBySeconds: 700 })
 
-        expect(supervisor.check(300).kind).toBe('none')
-        expect(supervisor.isOvertime(300)).toBe(false)
-        // The system ceiling still applies to free training.
-        expect(supervisor.check(720)).toEqual({ kind: 'hard_stop' })
-    })
-
-    test('reports overtime from the planned time onwards', () => {
-        const supervisor = new ClosingSupervisor(POLICY)
-
-        expect(supervisor.isOvertime(119)).toBe(false)
-        expect(supervisor.isOvertime(120)).toBe(true)
+        expect(supervisor.check(576).kind).toBe('wrap_up')
+        expect(supervisor.isOvertime(719)).toBe(false)
     })
 })
 
@@ -72,15 +96,14 @@ describe('wrapUpInstruction', () => {
         const third = wrapUpInstruction(3)
 
         expect(new Set([first, second, third]).size).toBe(3)
+        expect(first).not.toContain('вичерпано')
         expect(first).toContain('говори першим')
-        // The first push must not end the call: that is what made the client say one sentence
-        // and hang up on itself.
         expect(first).toContain('НЕ завершуй дзвінок цією')
-        // The reason for leaving is the client's to invent, and never a jab at the manager.
         expect(second).toContain('придумай')
         expect(second).toContain('ніколи не кажи, що завершуєш через брак фактів')
         expect(third).toContain('Тепер завершуй')
         expect(third).toContain('вимовив останню репліку до кінця')
+        expect(third).toContain('Не чекай згоди менеджера')
     })
 
     test('holds at the last wording instead of running out', () => {
@@ -94,7 +117,7 @@ describe('wrapUpInstruction', () => {
         expect(enFirst).toContain('do NOT end the call with this remark')
 
         const frSecond = wrapUpInstruction(2, 'fr')
-        expect(frSecond).toContain('Le temps est écoulé depuis un moment')
+        expect(frSecond).toContain('Le temps est presque écoulé')
 
         const deThird = wrapUpInstruction(3, 'de')
         expect(deThird).toContain('Jetzt beende das Gespräch')
@@ -103,6 +126,6 @@ describe('wrapUpInstruction', () => {
         expect(itFirst).toContain('parla per primo')
 
         const esSecond = wrapUpInstruction(2, 'es')
-        expect(esSecond).toContain('El tiempo se ha agotado')
+        expect(esSecond).toContain('El tiempo casi se ha agotado')
     })
 })

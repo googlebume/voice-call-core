@@ -26,8 +26,8 @@ export interface AgentSessionConfig {
     softMaxSeconds: number
     /** When the client must start closing a course call; 0 for free training. */
     wrapUpAfterSeconds: number
-    /** Absolute ceiling for the call. */
-    hardStopSeconds: number
+    overtimeAfterSeconds: number
+    endBySeconds: number
     /**
      * Контекст повернення. Джоб після повернення менеджера - новий процес, який нічого не
      * пам'ятає: ані розмови, ані нумерації реплік, ані того, скільки часу вже минуло.
@@ -109,7 +109,8 @@ interface AgentConfigResponseBody {
     soft_min_seconds: number
     soft_max_seconds: number
     wrap_up_after_seconds: number
-    hard_stop_seconds: number
+    overtime_after_seconds: number
+    end_by_seconds: number
     is_resume: boolean
     resume_count: number
     away_seconds: number
@@ -244,10 +245,11 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         // An orchestrator that does not know these yet leaves the old behaviour in place: no
         // forced closing, and the call cut at its duration limit.
         wrap_up_after_seconds: readNumberField(record['wrap_up_after_seconds'], 0),
-        hard_stop_seconds: readNumberField(
-            record['hard_stop_seconds'],
-            durationLimitSeconds ?? 0,
+        overtime_after_seconds: readNumberField(
+            record['overtime_after_seconds'],
+            readNumberField(record['wrap_up_after_seconds'], 0),
         ),
+        end_by_seconds: readNumberField(record['end_by_seconds'], 0),
         // Старший оркестратор цих полів не знає - тоді джоб поводиться як раніше: перше
         // під'єднання, нумерація з нуля, порожній контекст.
         is_resume: readBoolean(record['is_resume'], false),
@@ -290,7 +292,8 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         softMinSeconds: parsed.soft_min_seconds,
         softMaxSeconds: parsed.soft_max_seconds,
         wrapUpAfterSeconds: parsed.wrap_up_after_seconds,
-        hardStopSeconds: parsed.hard_stop_seconds,
+        overtimeAfterSeconds: parsed.overtime_after_seconds,
+        endBySeconds: parsed.end_by_seconds,
         isResume: parsed.is_resume,
         resumeCount: parsed.resume_count,
         awaySeconds: parsed.away_seconds,
@@ -371,6 +374,28 @@ export async function fetchSessionConfig(
     }
 
     throw lastError
+}
+
+export type SessionOpenProbe = 'open' | 'closed' | 'unknown'
+
+export async function probeSessionOpen(cfg: WorkerConfig, sessionId: string): Promise<SessionOpenProbe> {
+    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/agent-config`
+    try {
+        const response = await fetch(url, {
+            method: 'GET',
+            headers: {
+                Accept: 'application/json',
+                'X-Internal-Token': cfg.internalToken,
+            },
+            signal: AbortSignal.timeout(cfg.requestTimeoutMs),
+        })
+        if (response.status === 404) {
+            return 'closed'
+        }
+        return response.ok ? 'open' : 'unknown'
+    } catch {
+        return 'unknown'
+    }
 }
 
 export async function reportEvent(

@@ -35,4 +35,35 @@ describe('stripEndCallMarker', () => {
         expect(result.outcome).toBe('')
         expect(result.text).toBe('Звичайна репліка')
     })
+
+    test('a tool call spoken as text ends the call and leaves the transcript clean', () => {
+        const result = stripEndCallMarker('Добре, до побачення.end_call{outcome:ref')
+        expect(result.shouldEnd).toBe(true)
+        expect(result.outcome).toBe('refusal')
+        expect(result.text).toBe('Добре, до побачення.')
+    })
+
+    test('function notation with an outcome is recognised', () => {
+        const result = stripEndCallMarker('Домовились, чекаю договір. end_call(outcome=deal)')
+        expect(result.shouldEnd).toBe(true)
+        expect(result.outcome).toBe('deal')
+        expect(result.text).toBe('Домовились, чекаю договір.')
+    })
+
+    test('a spoken END CALL label ends the call without an outcome', () => {
+        const result = stripEndCallMarker('Все, бувайте. END CALL')
+        expect(result.shouldEnd).toBe(true)
+        expect(result.outcome).toBe('')
+        expect(result.text).toBe('Все, бувайте.')
+    })
+
+    test('an ambiguous outcome prefix is not guessed', () => {
+        expect(stripEndCallMarker('Бувайте end_call{outcome:t').outcome).toBe('')
+    })
+
+    test('ordinary words about ending a call are not treated as a marker', () => {
+        const result = stripEndCallMarker('We can end the call later if you want.')
+        expect(result.shouldEnd).toBe(false)
+        expect(result.text).toBe('We can end the call later if you want.')
+    })
 })

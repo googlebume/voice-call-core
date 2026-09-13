@@ -38,10 +38,9 @@ export class LatencyTracker {
         }
 
         if (state !== 'speaking' && this.firstResponseChunkAt !== null) {
-            const responseMs = Date.now() - this.firstResponseChunkAt
-            log.info('latency response', {
+            log.info('client speech duration', {
                 session_id: this.sessionId,
-                response_ms: responseMs,
+                speech_ms: Date.now() - this.firstResponseChunkAt,
             })
             this.firstResponseChunkAt = null
         }

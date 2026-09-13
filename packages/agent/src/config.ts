@@ -67,7 +67,7 @@ export function loadConfig(): WorkerConfig {
     const vadPrefixPaddingMs = readNumber('OPENAI_VAD_PREFIX_PADDING_MS', 300, missing)
     const geminiStartSensitivity = readSensitivity('AGENT_GEMINI_START_SENSITIVITY', 'high')
     const geminiEndSensitivity = readSensitivity('AGENT_GEMINI_END_SENSITIVITY', 'high')
-    const geminiMinSilenceMs = readNumber('AGENT_GEMINI_MIN_SILENCE_MS', 1_500, missing)
+    const geminiMinSilenceMs = readNumber('AGENT_GEMINI_MIN_SILENCE_MS', 800, missing)
     const geminiContextTriggerTokens = readNumber(
         'AGENT_GEMINI_CONTEXT_TRIGGER_TOKENS',
         16_000,

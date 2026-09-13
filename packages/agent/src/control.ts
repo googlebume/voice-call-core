@@ -23,11 +23,6 @@ export interface ControlHandlerOptions {
     config: WorkerConfig
     sessionId: string
     ctx: JobContext
-    /**
-     * Absolute ceiling for the call, not its planned length: a course call is meant to run past
-     * the plan while the client lands it, and only this backstop may cut the audio.
-     */
-    hardStopSeconds: number | null
     onEnded: (reason: VoiceEndReason) => void
     onBeforeEnded?: () => Promise<void>
     /**
@@ -35,11 +30,7 @@ export interface ControlHandlerOptions {
      * лишається живою до свого дедлайну, - тому джоб просто відпускає її.
      */
     onDetached: () => void
-    /**
-     * The hard stop is an absolute ceiling, not permission to chop the client's reply mid-word:
-     * resolves once the client has gone quiet (or a bounded wait gives up on a stuck state).
-     */
-    waitForClientSilence: (onTimeout?: () => void) => Promise<void>
+    onPauseChanged?: (paused: boolean) => void
 }
 
 export class ControlHandler {
@@ -50,14 +41,12 @@ export class ControlHandler {
     private readonly config: WorkerConfig
     private readonly sessionId: string
     private readonly ctx: JobContext
-    private readonly hardStopSeconds: number | null
     private readonly onEnded: (reason: VoiceEndReason) => void
     private readonly onBeforeEnded: (() => Promise<void>) | null
     private readonly onDetached: () => void
-    private readonly waitForClientSilence: (onTimeout?: () => void) => Promise<void>
+    private readonly onPauseChanged: ((paused: boolean) => void) | null
     private attached = false
     private finished = false
-    private durationTimer: ReturnType<typeof setTimeout> | null = null
     private pacingTimer: ReturnType<typeof setInterval> | null = null
     private closingTimer: ReturnType<typeof setInterval> | null = null
 
@@ -69,11 +58,10 @@ export class ControlHandler {
         this.config = options.config
         this.sessionId = options.sessionId
         this.ctx = options.ctx
-        this.hardStopSeconds = options.hardStopSeconds
         this.onEnded = options.onEnded
         this.onBeforeEnded = options.onBeforeEnded ?? null
         this.onDetached = options.onDetached
-        this.waitForClientSilence = options.waitForClientSilence
+        this.onPauseChanged = options.onPauseChanged ?? null
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -166,29 +154,9 @@ export class ControlHandler {
                 this.onData(payload, topic)
             },
         )
-
-        if (this.hardStopSeconds !== null && this.hardStopSeconds > 0) {
-            this.durationTimer = setTimeout(() => {
-                log.info('hard stop reached', {
-                    session_id: this.sessionId,
-                    hard_stop_seconds: this.hardStopSeconds ?? 0,
-                })
-                void this.waitForClientSilence(() => {
-                    log.warn('client still speaking at the hard stop deadline, ending anyway', {
-                        session_id: this.sessionId,
-                    })
-                }).then(() => {
-                    this.endSession('timeout', 'timeout')
-                })
-            }, this.hardStopSeconds * 1000)
-        }
     }
 
     clearDurationTimer(): void {
-        if (this.durationTimer !== null) {
-            clearTimeout(this.durationTimer)
-            this.durationTimer = null
-        }
         if (this.pacingTimer !== null) {
             clearInterval(this.pacingTimer)
             this.pacingTimer = null
@@ -241,12 +209,14 @@ export class ControlHandler {
         if (action === 'pause') {
             this.session.interrupt()
             this.tracker.setPaused(true)
+            this.onPauseChanged?.(true)
             this.publisher.state({ paused: true, agent: 'listening' })
             return
         }
 
         if (action === 'resume') {
             this.tracker.setPaused(false)
+            this.onPauseChanged?.(false)
             this.publisher.state({ paused: false })
             return
         }

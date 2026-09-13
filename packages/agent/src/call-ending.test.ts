@@ -50,3 +50,15 @@ describe('managerEndInstruction', () => {
         }
     })
 })
+
+describe('manager end instructions', () => {
+    test('never names the call-ending tool, so the model has nothing to read out loud', () => {
+        for (const locale of AGENT_LOCALES) {
+            for (const signal of ['farewell', 'explicit_end', 'abuse'] as const) {
+                const instruction = managerEndInstruction(signal, locale)
+                expect(instruction).not.toContain('end_call')
+                expect(instruction).not.toMatch(/\b(deal|timeout)\b/)
+            }
+        }
+    })
+})

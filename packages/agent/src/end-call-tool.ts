@@ -14,6 +14,7 @@ export interface EndCallToolOptions {
      * goodbye once and then sits in silence waiting for a call that never ended.
      */
     onEndCall: (outcome: EndCallOutcome) => HangupRequest | void
+    finishInterruptedFarewell?: boolean
 }
 
 const END_CALL_DESCRIPTION =
@@ -118,14 +119,18 @@ export function createEndCallTool(
     return llm.tool({
         description: END_CALL_DESCRIPTION,
         parameters: z.object({
-            outcome: outcomeSchema.describe('Why the call ends: deal, refusal, or timeout.'),
+            outcome: outcomeSchema.describe(
+                'Why the call ends. deal: agreement (домовленість, Einigung, acuerdo, accord, accordo). ' +
+                    'refusal: refusal or rudeness (відмова, Ablehnung, rechazo, refus, rifiuto). ' +
+                    'timeout: time ran out (час вийшов, Zeit abgelaufen, tiempo agotado, temps écoulé, tempo scaduto).',
+            ),
         }),
         execute: async ({ outcome }, { ctx }) => {
             // The model calls this in the same turn as its goodbye, so that goodbye is
             // still playing right now. Hanging up here would cut the client off mid-word.
             await playedOut(ctx.waitForPlayout(), options.sessionId, 'farewell')
 
-            if (ctx.speechHandle.interrupted) {
+            if (ctx.speechHandle.interrupted && options.finishInterruptedFarewell !== false) {
                 log.info('farewell was interrupted, finishing it before the hangup', {
                     session_id: options.sessionId,
                     outcome,

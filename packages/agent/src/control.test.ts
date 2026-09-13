@@ -19,14 +19,7 @@ interface Recorded {
     shutdowns: string[]
 }
 
-interface BuildHandlerOptions {
-    hardStopSeconds?: number | null
-    waitForClientSilence?: (onTimeout?: () => void) => Promise<void>
-}
-
-function buildHandler(
-    options: BuildHandlerOptions = {},
-): { control: ControlHandler; recorded: Recorded; endedCalls: number } {
+function buildHandler(): { control: ControlHandler; recorded: Recorded; endedCalls: number } {
     const recorded: Recorded = { events: [], published: [], shutdowns: [] }
     let endedCalls = 0
 
@@ -59,12 +52,10 @@ function buildHandler(
                 recorded.shutdowns.push(reason)
             },
         } as never,
-        hardStopSeconds: options.hardStopSeconds ?? null,
         onEnded: () => {
             endedCalls += 1
         },
         onDetached: () => undefined,
-        waitForClientSilence: options.waitForClientSilence ?? (async () => undefined),
     })
 
     return {
@@ -133,49 +124,5 @@ describe('ControlHandler.endSession', () => {
         expect(handler.recorded.published).toEqual(['user_hangup'])
         expect(handler.recorded.events).toEqual(['ended'])
         expect(handler.endedCalls).toBe(1)
-    })
-})
-
-describe('ControlHandler hard stop', () => {
-    test('waits for client silence before ending, not the instant the clock runs out', async () => {
-        let resolveSilence: (() => void) | null = null
-        const order: string[] = []
-        const handler = buildHandler({
-            hardStopSeconds: 0.01,
-            waitForClientSilence: () =>
-                new Promise((resolve) => {
-                    order.push('waiting')
-                    resolveSilence = () => {
-                        order.push('silent')
-                        resolve()
-                    }
-                }),
-        })
-
-        handler.control.attach()
-        await flush()
-
-        expect(order).toEqual(['waiting'])
-        expect(handler.endedCalls).toBe(0)
-
-        resolveSilence?.()
-        await flush()
-
-        expect(order).toEqual(['waiting', 'silent'])
-        expect(handler.endedCalls).toBe(1)
-        expect(handler.recorded.published).toEqual(['timeout'])
-    })
-
-    test('a stuck speaking state still ends once waitForClientSilence gives up', async () => {
-        const handler = buildHandler({
-            hardStopSeconds: 0.01,
-            waitForClientSilence: async () => undefined,
-        })
-
-        handler.control.attach()
-        await flush()
-
-        expect(handler.endedCalls).toBe(1)
-        expect(handler.recorded.published).toEqual(['timeout'])
     })
 })
