@@ -19,9 +19,18 @@ describe('patched @livekit/agents-plugin-google', () => {
     test('a transient server close reconnects instead of killing the call', () => {
         const source = geminiRealtimeSource()
 
-        expect(source).toContain('const transient = [1001, 1006, 1011, 1013].includes(event.code);')
+        expect(source).toContain('const transient = [1001, 1006, 1011, 1013].includes(event.code) || entityLost;')
         expect(source).toMatch(/if \(transient\) \{\n\s*this\.markRestartNeeded\(\);/)
         expect(source).toContain('retryable: transient,')
+    })
+
+    test('a live session lost by the server reconnects without its stale resumption handle', () => {
+        const source = geminiRealtimeSource()
+
+        expect(source).toContain(
+            'const entityLost = event.code === 1008 && !!this.sessionResumptionHandle && (event.reason || "").includes("Requested entity was not found");',
+        )
+        expect(source).toMatch(/if \(entityLost\) \{\n\s*this\.sessionResumptionHandle = void 0;/)
     })
 
     test('a resumed Gemini session does not replay history as an unfinished turn', () => {
@@ -42,6 +51,14 @@ describe('patched @livekit/agents-plugin-google', () => {
 
         expect(source).toContain('if (voiceActivityType === "ACTIVITY_START") {')
         expect(source).toMatch(/if \(!this\.serverVoiceActivity\) \{\n\s*this\.handleInputSpeechStarted\(\);/)
+    })
+
+    test('without server voice activity the first reply audio ends the manager speech', () => {
+        const source = geminiRealtimeSource()
+
+        expect(source).toMatch(
+            /gen\._firstTokenTimestamp = Date\.now\(\);\n\s*if \(!this\.serverVoiceActivity\) \{\n\s*this\.handleInputSpeechStopped\(\);/,
+        )
     })
 
     test('completion signals never open a new empty generation', () => {
