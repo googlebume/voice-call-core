@@ -27,6 +27,7 @@ type Memory struct {
 	cfg  Config
 	data map[string]*bucket
 	done chan struct{}
+	now  func() time.Time
 }
 
 func NewMemory(cfg Config) *Memory {
@@ -43,6 +44,7 @@ func NewMemory(cfg Config) *Memory {
 		cfg:  cfg,
 		data: make(map[string]*bucket),
 		done: make(chan struct{}),
+		now:  time.Now,
 	}
 	ticker := time.NewTicker(cfg.RefillRate)
 	go func() {
@@ -60,32 +62,37 @@ func NewMemory(cfg Config) *Memory {
 }
 
 func (m *Memory) Allow(key string) bool {
-	now := time.Now().UTC()
+	return m.AllowN(key, 1)
+}
+
+// AllowN atomically takes n tokens from the key's bucket: either all of them
+// are available and consumed, or none are.
+func (m *Memory) AllowN(key string, n int) bool {
+	if n <= 0 {
+		return true
+	}
+	now := m.now().UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, ok := m.data[key]
 	if !ok {
-		m.data[key] = &bucket{
-			tokens:     m.cfg.Capacity - 1,
-			lastRefill: now,
-			expiresAt:  now.Add(m.cfg.TTL),
-		}
-		return true
+		b = &bucket{tokens: m.cfg.Capacity, lastRefill: now}
+		m.data[key] = b
 	}
-	elapsed := now.Sub(b.lastRefill)
-	if elapsed >= m.cfg.RefillRate {
-		refill := int(elapsed / m.cfg.RefillRate)
-		b.tokens += refill
-		if b.tokens > m.cfg.Capacity {
-			b.tokens = m.cfg.Capacity
+	if refill := int(now.Sub(b.lastRefill) / m.cfg.RefillRate); refill > 0 {
+		b.tokens = min(b.tokens+refill, m.cfg.Capacity)
+		// Advance by whole refill periods so the partial period already
+		// elapsed counts towards the next token instead of being dropped.
+		b.lastRefill = b.lastRefill.Add(time.Duration(refill) * m.cfg.RefillRate)
+		if b.tokens == m.cfg.Capacity {
+			b.lastRefill = now
 		}
-		b.lastRefill = now
 	}
 	b.expiresAt = now.Add(m.cfg.TTL)
-	if b.tokens <= 0 {
+	if b.tokens < n {
 		return false
 	}
-	b.tokens--
+	b.tokens -= n
 	return true
 }
 
@@ -100,7 +107,7 @@ func (m *Memory) Close() {
 }
 
 func (m *Memory) cleanup() {
-	now := time.Now().UTC()
+	now := m.now().UTC()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, b := range m.data {
