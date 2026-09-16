@@ -7,6 +7,7 @@ import { UNFINISHED_CLOSING_INSTRUCTIONS, HANGUP_DEFERRED_REPLY } from './end-ca
 import { KB_MESSAGES } from './kb-tool.js'
 import { TONE_FRAMES, COMMON_RULES, type ResumeTone } from './resume-reaction.js'
 import { FAREWELL_DICTIONARIES } from './farewell.js'
+import { MANAGER_SILENCE_TEXTS } from './manager-silence.js'
 
 describe('Table completeness across all 6 locales', () => {
     test('NUDGE_TEXTS has complete, non-empty arrays with equal lengths across all locales', () => {
@@ -106,6 +107,22 @@ describe('Table completeness across all 6 locales', () => {
                 expect(typeof text).toBe('string')
                 expect(text.trim().length).toBeGreaterThan(0)
             }
+        }
+    })
+
+    test('MANAGER_SILENCE_TEXTS has complete, non-empty prompts with equal lengths and an end text', () => {
+        expect(Object.keys(MANAGER_SILENCE_TEXTS).sort()).toEqual([...AGENT_LOCALES].sort())
+        const baseLength = MANAGER_SILENCE_TEXTS.uk.prompts.length
+        expect(baseLength).toBeGreaterThan(0)
+
+        for (const locale of AGENT_LOCALES) {
+            const texts = MANAGER_SILENCE_TEXTS[locale]
+            expect(texts.prompts.length).toBe(baseLength)
+            for (const text of texts.prompts) {
+                expect(typeof text).toBe('string')
+                expect(text.trim().length).toBeGreaterThan(0)
+            }
+            expect(texts.end.trim().length).toBeGreaterThan(0)
         }
     })
 

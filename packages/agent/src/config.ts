@@ -17,6 +17,8 @@ export interface WorkerConfig {
     loadThreshold: number
     requestTimeoutMs: number
     kbLookupTimeoutMs: number
+    managerSilenceMs: number
+    managerSilenceMaxPrompts: number
 }
 
 function readRequired(name: string, missing: string[]): string {
@@ -67,7 +69,7 @@ export function loadConfig(): WorkerConfig {
     const vadPrefixPaddingMs = readNumber('OPENAI_VAD_PREFIX_PADDING_MS', 300, missing)
     const geminiStartSensitivity = readSensitivity('AGENT_GEMINI_START_SENSITIVITY', 'high')
     const geminiEndSensitivity = readSensitivity('AGENT_GEMINI_END_SENSITIVITY', 'high')
-    const geminiMinSilenceMs = readNumber('AGENT_GEMINI_MIN_SILENCE_MS', 800, missing)
+    const geminiMinSilenceMs = readNumber('AGENT_GEMINI_MIN_SILENCE_MS', 600, missing)
     const geminiContextTriggerTokens = readNumber(
         'AGENT_GEMINI_CONTEXT_TRIGGER_TOKENS',
         16_000,
@@ -78,6 +80,8 @@ export function loadConfig(): WorkerConfig {
     const loadThreshold = readNumber('AGENT_WORKER_LOAD_THRESHOLD', 0.75, missing)
     const requestTimeoutMs = readNumber('AGENT_WORKER_REQUEST_TIMEOUT_MS', 10_000, missing)
     const kbLookupTimeoutMs = readNumber('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS', 1200, missing)
+    const managerSilenceMs = readNumber('AGENT_WORKER_MANAGER_SILENCE_MS', 7000, missing)
+    const managerSilenceMaxPrompts = readNumber('AGENT_WORKER_MANAGER_SILENCE_MAX_PROMPTS', 2, missing)
 
     if (voiceOrchUrl !== '') {
         try {
@@ -115,6 +119,18 @@ export function loadConfig(): WorkerConfig {
         missing.push('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS (must be in [400, 3000])')
     }
 
+    if (managerSilenceMs < 3000 || managerSilenceMs > 30000) {
+        missing.push('AGENT_WORKER_MANAGER_SILENCE_MS (must be in [3000, 30000])')
+    }
+
+    if (
+        !Number.isInteger(managerSilenceMaxPrompts) ||
+        managerSilenceMaxPrompts < 0 ||
+        managerSilenceMaxPrompts > 5
+    ) {
+        missing.push('AGENT_WORKER_MANAGER_SILENCE_MAX_PROMPTS (must be an integer in [0, 5])')
+    }
+
     if (missing.length > 0) {
         throw new Error(`agent-worker config invalid: missing or invalid ${missing.join(', ')}`)
     }
@@ -138,5 +154,7 @@ export function loadConfig(): WorkerConfig {
         loadThreshold,
         requestTimeoutMs,
         kbLookupTimeoutMs,
+        managerSilenceMs,
+        managerSilenceMaxPrompts,
     }
 }
