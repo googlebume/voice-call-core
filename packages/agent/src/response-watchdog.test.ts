@@ -90,4 +90,59 @@ describe('ResponseWatchdog', () => {
         time.advance(12_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
     })
+
+    test('поки менеджер говорить, fatal не настає навіть після fatalAfterMs', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onManagerTurnEnded()
+        watchdog.onManagerSpeaking(true)
+        time.advance(60_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
+
+    test('після того як менеджер замовк, відлік починається заново', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({
+            ...DEFAULT_RESPONSE_WATCHDOG,
+            nudgeAfterMs: 6_000,
+            fatalAfterMs: 14_000,
+            now: time.now,
+        })
+        watchdog.onManagerTurnEnded()
+        watchdog.onManagerSpeaking(true)
+        time.advance(20_000)
+        watchdog.onManagerSpeaking(false)
+        time.advance(5_999)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+        time.advance(1)
+        expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        time.advance(8_000)
+        expect(watchdog.check()).toEqual({ kind: 'fatal' })
+    })
+
+    test('пауза не скидає nudge: мертва модель після короткого сплеску мовлення все одно дає fatal', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({
+            ...DEFAULT_RESPONSE_WATCHDOG,
+            nudgeAfterMs: 6_000,
+            fatalAfterMs: 14_000,
+            now: time.now,
+        })
+        watchdog.onManagerTurnEnded()
+        time.advance(6_000)
+        expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        watchdog.onManagerSpeaking(true)
+        watchdog.onManagerSpeaking(false)
+        time.advance(14_000)
+        expect(watchdog.check()).toEqual({ kind: 'fatal' })
+    })
+
+    test('без очікування onManagerSpeaking(false) нічого не запускає', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onManagerSpeaking(true)
+        watchdog.onManagerSpeaking(false)
+        time.advance(60_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
 })

@@ -692,6 +692,7 @@ export default defineAgent({
                 managerSpeaking = false
                 tracker.markSpeechEnd('manager')
             }
+            responseWatchdog.onManagerSpeaking(managerSpeaking)
             publisher.state({
                 user: event.newState === 'speaking' ? 'speaking' : 'silent',
             })
