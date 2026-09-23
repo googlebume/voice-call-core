@@ -1,0 +1,998 @@
+import {
+    defineAgent,
+    voice,
+    type JobContext,
+} from '@livekit/agents'
+import { loadConfig } from './config.js'
+import { ControlHandler } from './control.js'
+import {
+    type VoiceEndReason,
+    type VoiceSessionOutcome,
+} from './contracts.js'
+import { HangupFloor, HARD_FLOOR_SECONDS, type HangupRequest } from './early-hangup.js'
+import {
+    detectManagerEndSignal,
+    fallbackOutcome,
+    managerEndInstruction,
+    type ManagerEndSignal,
+} from './call-ending.js'
+import { createEndCallTool } from './end-call-tool.js'
+import type { EndCallOutcome } from './end-marker.js'
+import { looksLikeFarewell } from './farewell.js'
+import {
+    createBrowserAudioReadyWaiter,
+    startAgentFirstGreeting,
+    startResumeGreeting,
+} from './greeting.js'
+import { endWhenSilent } from './hangup.js'
+import { createKbLookupTool } from './kb-tool.js'
+import { LatencyTracker } from './latency.js'
+import { log } from './logger.js'
+import { ManagerSilenceWatch, managerSilenceEnd, managerSilencePrompt } from './manager-silence.js'
+import { createNudgeDeliverer, Nudger, pacingPhaseToNudge } from './nudge.js'
+import { PacingTracker } from './pacing.js'
+import { MANAGER_RELOAD_INPUT_OPTIONS } from './presence.js'
+import { Publisher } from './publisher.js'
+import { createRealtimeSession, supportsContextOnlyInstructions } from './realtime-model.js'
+import { DEFAULT_REALTIME_HEALTH, RealtimeHealth } from './realtime-health.js'
+import { DEFAULT_RESPONSE_WATCHDOG, ResponseWatchdog } from './response-watchdog.js'
+import { CallClock } from './call-clock.js'
+import { ClosingSupervisor, wrapUpInstruction } from './closing.js'
+import { extractQuestions } from './question-variety.js'
+import { RepetitionGuard } from './repetition.js'
+import { buildResumeChatContext } from './resume-context.js'
+import { createPromptSpeechController, type PromptedSpeech } from './speech-prompt.js'
+import { createResumeReaction } from './resume-reaction.js'
+import { reportEvent } from './session-config.js'
+import { TurnTracker } from './turn-tracker.js'
+import { JobLifecycle, mapAgentState, startJobOrStop } from './job-runtime.js'
+import { attachManagerPresence } from './presence-runtime.js'
+import { loadSessionConfigOrStop } from './session-bootstrap.js'
+import { createUsageReporter } from './usage-reporting.js'
+import {
+    createOrchestratorDeadlineProbe,
+    reportManagerReturned,
+    reportSessionStarted,
+    resolveAgentEndReason,
+    startPacingChecks,
+} from './call-runtime.js'
+import { registerShutdownRuntime } from './shutdown-runtime.js'
+import {
+    CLOSING_AFTER_CLIENT_TURN_MS,
+    CLOSING_CHECK_INTERVAL_MS,
+    CLOSING_SPEAK_AFTER_SILENCE_MS,
+    CLOSING_SPOKEN_ONLY_SPEAK_AFTER_SILENCE_MS,
+    CLOSING_URGENT_SPEAK_AFTER_SILENCE_MS,
+    FAREWELL_HANGUP_DELAY_MS,
+    FINAL_WRAP_UP_ATTEMPT,
+    GEMINI_HANGUP_FLUSH_DELAY_MS,
+    GEMINI_INTERRUPTED_REPLY_INSTRUCTION,
+    HANGUP_FLUSH_DELAY_MS,
+    HANGUP_SILENCE_MAX_WAIT_MS,
+    HANGUP_SILENCE_POLL_MS,
+    MANAGER_END_NUDGE_FALLBACK_MS,
+    MANAGER_END_REPLY_TIMEOUT_MS,
+    MIN_AGENT_TURNS_FOR_FAREWELL,
+    QUESTION_SIMILARITY,
+    QUESTION_WINDOW_SIZE,
+    REALTIME_RECOVERY_CHECK_INTERVAL_MS,
+    SILENT_RESPONSE_NUDGE_INSTRUCTION,
+} from './runtime-constants.js'
+
+const config = loadConfig()
+
+export default defineAgent({
+    entry: async (ctx: JobContext): Promise<void> => {
+        const job = startJobOrStop(ctx)
+        if (job === null) {
+            return
+        }
+        const { metadata, roomName, sessionId } = job
+        const lifecycle = new JobLifecycle(sessionId)
+
+        const sessionConfig = await loadSessionConfigOrStop({
+            ctx,
+            config,
+            metadata,
+            sessionId,
+            roomName,
+            markEnded: lifecycle.markEnded,
+        })
+        if (sessionConfig === null) {
+            return
+        }
+
+        const { instructions: agentInstructions, realtime, session } = createRealtimeSession(
+            sessionConfig,
+            config,
+        )
+        const reportUsageIfAny = createUsageReporter(session, realtime, config, sessionId)
+        const hangupFloor = new HangupFloor(sessionConfig.locale)
+        const startedAtMs = Date.now()
+        const callClock = new CallClock(startedAtMs, () => Date.now())
+        const publisher = new Publisher(
+            ctx.room,
+            startedAtMs,
+            sessionId,
+            sessionConfig.transcriptOffsetBaseMs,
+        )
+        let control!: ControlHandler
+        const tracker = new TurnTracker(
+            publisher,
+            config,
+            sessionId,
+            (outcome) =>
+                // Legacy [END_CALL] text marker: same treatment as the tool, since the
+                // farewell it was appended to is still playing.
+                commitHangup(outcome, 'marker'),
+            sessionConfig.turnIndexBase,
+        )
+        control = new ControlHandler({
+            room: ctx.room,
+            session,
+            publisher,
+            tracker,
+            config,
+            sessionId,
+            ctx,
+            onEnded: lifecycle.markEnded,
+            onBeforeEnded: reportUsageIfAny,
+            onDetached: lifecycle.markDetached,
+            onPauseChanged: (paused) => {
+                if (paused) {
+                    callClock.pause()
+                } else {
+                    callClock.resume()
+                }
+            },
+        })
+
+        // A browser is visible in the room before it has attached remote audio. Gemini's native
+        // audio can start in that gap, leaving the opening turn text-only. The browser sends this
+        // acknowledgement after `startAudio()`; the existing greeting timeout remains a fallback
+        // for older browser builds that do not yet send it.
+        const greetingListener = createBrowserAudioReadyWaiter(ctx)
+        const waitForGreetingListener = greetingListener.waitForListener
+
+        let agentTurnCount = 0
+        let farewellTimer: ReturnType<typeof setTimeout> | null = null
+        let hangupCommitted = false
+        let managerSpeaking = false
+        // The agent-first greeting is deliberately delayed until browser audio is playable. If
+        // the manager speaks in that small window, generating the canned greeting afterwards
+        // races their real first turn and can leave either realtime provider waiting forever.
+        let managerHasSpoken = false
+        let clientSpeaking = false
+        let clientThinking = false
+        let lastLineActivityAtMs = 0
+        let lastLineEvent: 'agent_idle' | 'other' = 'other'
+        let closingContextAttempt: number | null = null
+        let closingDeferredLoggedAttempt: number | null = null
+        let finalClosingPushDone = false
+        let closingSpeech: PromptedSpeech | null = null
+        // Set once ClosingSupervisor hands out an attempt the line was too busy to receive;
+        // cleared only once pushClosing actually delivers it. Keeps the call from going a whole
+        // escalateEverySeconds window - or longer, on a chatty call - without a single hint to wrap up.
+        let pendingClosingAttempt: number | null = null
+        let geminiInterruptedReplyRecovery = false
+        const realtimeHealth = new RealtimeHealth({ ...DEFAULT_REALTIME_HEALTH, now: () => Date.now() })
+        const responseWatchdog = new ResponseWatchdog({
+            ...DEFAULT_RESPONSE_WATCHDOG,
+            now: () => Date.now(),
+        })
+        const silence = new ManagerSilenceWatch({
+            silenceMs: config.managerSilenceMs,
+            maxPrompts: config.managerSilenceMaxPrompts,
+            now: Date.now,
+        })
+        let silenceSpeechInFlight = false
+        let silencePromptHandle: PromptedSpeech | null = null
+        let silencePromptCancelled = false
+        let managerReplyAwaited = false
+        let silentNudgeReply: PromptedSpeech | null = null
+        let unrecoverableErrorHandled = false
+        let managerEndTimer: ReturnType<typeof setTimeout> | null = null
+        let managerEndFallbackTimer: ReturnType<typeof setTimeout> | null = null
+        let managerEndNudgeReply: PromptedSpeech | null = null
+        const promptSpeechController = createPromptSpeechController(session, realtime, sessionId)
+        const promptSpeech = promptSpeechController.prompt
+
+        const clearFarewellTimer = (): void => {
+            if (hangupCommitted || farewellTimer === null) {
+                return
+            }
+            clearTimeout(farewellTimer)
+            farewellTimer = null
+        }
+
+        const clearManagerEndTimer = (): void => {
+            if (managerEndTimer !== null) {
+                clearTimeout(managerEndTimer)
+                managerEndTimer = null
+            }
+            if (managerEndFallbackTimer !== null) {
+                clearTimeout(managerEndFallbackTimer)
+                managerEndFallbackTimer = null
+            }
+        }
+
+        // The transcript item lands while its audio is still playing, so both hangup paths wait
+        // for the client to actually stop talking. Otherwise the longest turn of the call - the
+        // wrap-up, where it collects what is open, names a reason to go and says goodbye - gets
+        // cut mid-sentence by a stopwatch.
+        const endAfterFarewell = (reason: VoiceEndReason, outcome: VoiceSessionOutcome): void => {
+            void endWhenSilent({
+                isSpeaking: () => clientSpeaking,
+                end: () => {
+                    control.endSession(reason, outcome)
+                },
+                sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                pollMs: HANGUP_SILENCE_POLL_MS,
+                maxWaitMs: HANGUP_SILENCE_MAX_WAIT_MS,
+                onTimeout: () => {
+                    log.warn('client still speaking at the hangup deadline, ending anyway', {
+                        session_id: sessionId,
+                    })
+                },
+            })
+        }
+
+        // The model said goodbye without calling end_call. Cancellable: the manager
+        // may still be mid-thought, and then the call has to carry on.
+        const scheduleFarewellHangup = (): void => {
+            clearFarewellTimer()
+            farewellTimer = setTimeout(() => {
+                farewellTimer = null
+                endAfterFarewell(agentEndReason(), '')
+            }, FAREWELL_HANGUP_DELAY_MS)
+        }
+
+        /**
+         * The model decided the call is over. Its farewell is usually still playing right now, and
+         * nothing the manager says afterwards calls this off - otherwise the client keeps saying
+         * goodbye without ever hanging up.
+         *
+         * A hangup called inside the call's first dozen seconds is turned down instead: the client
+         * is told to carry on. Past that, every hangup the model asks for - deal, refusal, or
+         * timeout, its own call - is honoured at once; `source` says who asked, the tool's own
+         * result already steers the model, so only the marker path needs the client pushed back
+         * into the conversation.
+         */
+        const commitHangup = (outcome: EndCallOutcome, source: 'tool' | 'marker'): HangupRequest => {
+            if (hangupCommitted) {
+                return 'committed'
+            }
+            const decision = hangupFloor.request((Date.now() - startedAtMs) / 1000)
+            if (decision.kind === 'defer') {
+                log.info('hangup below the hard floor, carrying on', {
+                    session_id: sessionId,
+                    source,
+                    outcome,
+                    attempt: decision.attempt,
+                    elapsed_seconds: Math.round((Date.now() - startedAtMs) / 1000),
+                })
+                clearFarewellTimer()
+                carryOn(decision.instruction, source)
+                return 'deferred'
+            }
+            hangupCommitted = true
+            clearManagerEndTimer()
+            if (farewellTimer !== null) {
+                clearTimeout(farewellTimer)
+            }
+            const flushDelayMs =
+                realtime.provider === 'gemini' ? GEMINI_HANGUP_FLUSH_DELAY_MS : HANGUP_FLUSH_DELAY_MS
+            farewellTimer = setTimeout(() => {
+                farewellTimer = null
+                endAfterFarewell(agentEndReason(), outcome)
+            }, flushDelayMs)
+            return 'committed'
+        }
+
+        const tools = {
+            end_call: createEndCallTool({
+                sessionId,
+                locale: sessionConfig.locale,
+                onEndCall: (outcome) => commitHangup(outcome, 'tool'),
+                finishInterruptedFarewell: realtime.canGenerateReply,
+            }),
+            ...(sessionConfig.kbLookupEnabled
+                ? {
+                      lookup_docs: createKbLookupTool({
+                          config,
+                          sessionId,
+                          maxCalls: sessionConfig.kbLookupMaxCalls,
+                          locale: sessionConfig.locale,
+                      }),
+                  }
+                : {}),
+        }
+
+        const resumeContext = buildResumeChatContext(sessionConfig.history)
+        const agent = new voice.Agent({
+            instructions: agentInstructions,
+            tools,
+            ...(resumeContext === null ? {} : { chatCtx: resumeContext }),
+        })
+
+        const repetitionGuard = new RepetitionGuard()
+        // Questions get their own guard: they are short, near-identical when repeated, and worth
+        // remembering for the whole call - the reply guard's defaults are tuned for long turns.
+        const questionGuard = new RepetitionGuard(QUESTION_WINDOW_SIZE, QUESTION_SIMILARITY)
+        const pacingTracker = new PacingTracker(
+            sessionConfig.softMinSeconds,
+            sessionConfig.softMaxSeconds,
+        )
+        const nudger = new Nudger(
+            createNudgeDeliverer(
+                agent,
+                agentInstructions,
+                sessionConfig.locale,
+                supportsContextOnlyInstructions(realtime.provider),
+            ),
+            sessionConfig.locale,
+        )
+        // The closing push has its own deliverer: the nudger throttles and budgets its nudges,
+        // which is right for pacing hints and wrong for "your time is up, land the call".
+        const closingDeliver = createNudgeDeliverer(
+            agent,
+            agentInstructions,
+            sessionConfig.locale,
+            supportsContextOnlyInstructions(realtime.provider),
+        )
+        const closing = new ClosingSupervisor({
+            wrapUpAfterSeconds: sessionConfig.wrapUpAfterSeconds,
+            overtimeAfterSeconds: sessionConfig.overtimeAfterSeconds,
+            endBySeconds: sessionConfig.endBySeconds,
+        })
+
+        const modelIsIdle = (): boolean =>
+            !clientSpeaking &&
+            !clientThinking &&
+            closingSpeech === null &&
+            managerEndNudgeReply === null &&
+            silentNudgeReply === null &&
+            !geminiInterruptedReplyRecovery
+
+        const managerSilenceBlocked = (): boolean =>
+            callClock.isPaused() ||
+            presence.waiting ||
+            hangupCommitted ||
+            lifecycle.ended ||
+            lifecycle.isDetached ||
+            unrecoverableErrorHandled ||
+            !modelIsIdle() ||
+            managerSpeaking ||
+            managerReplyAwaited ||
+            closingSpeech !== null ||
+            pendingClosingAttempt !== null ||
+            managerEndTimer !== null ||
+            managerEndFallbackTimer !== null ||
+            managerEndNudgeReply !== null ||
+            farewellTimer !== null ||
+            agentTurnCount === 0 ||
+            silenceSpeechInFlight
+
+        const handleManagerSilence = async (): Promise<void> => {
+            const decision = silence.check(managerSilenceBlocked())
+            if (decision.kind === 'none') {
+                return
+            }
+            silenceSpeechInFlight = true
+            silencePromptCancelled = false
+            try {
+                if (decision.kind === 'prompt') {
+                    log.info('manager silence prompt', { session_id: sessionId, attempt: decision.attempt })
+                    const handle = promptSpeech(managerSilencePrompt(sessionConfig.locale, decision.attempt))
+                    silencePromptHandle = handle
+                    await handle.waitForPlayout().catch(() => undefined)
+                    return
+                }
+                log.info('manager silence end', { session_id: sessionId, attempts: silence.attempts })
+                const handle = promptSpeech(managerSilenceEnd(sessionConfig.locale))
+                silencePromptHandle = handle
+                await handle.waitForPlayout().catch(() => undefined)
+                if (!hangupCommitted && !silencePromptCancelled) {
+                    clearManagerEndTimer()
+                    clearFarewellTimer()
+                    hangupCommitted = true
+                    endAfterFarewell(agentEndReason(), 'refusal')
+                }
+            } catch (err: unknown) {
+                log.warn('manager silence reply generation failed', {
+                    session_id: sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            } finally {
+                silenceSpeechInFlight = false
+                silencePromptHandle = null
+                silence.markDelivered()
+            }
+        }
+
+        const cancelSilencePrompt = (): void => {
+            if (silencePromptHandle === null || silencePromptCancelled || clientSpeaking) {
+                return
+            }
+            silencePromptCancelled = true
+            log.info('manager silence prompt cancelled, the manager spoke first', { session_id: sessionId })
+            silencePromptHandle.interrupt()
+        }
+
+        const pushClosing = (attempt: number): boolean => {
+            if (hangupCommitted) {
+                return true
+            }
+            if (callClock.isPaused()) {
+                return false
+            }
+            const quietForMs = Date.now() - lastLineActivityAtMs
+            const idle = modelIsIdle() && !managerSpeaking
+            const instruction = wrapUpInstruction(attempt, sessionConfig.locale)
+            const urgent = closing.isPastEndBy(callClock.elapsedSeconds())
+            const contextOnly = supportsContextOnlyInstructions(realtime.provider)
+            const speakAfterSilenceMs = contextOnly
+                ? CLOSING_SPEAK_AFTER_SILENCE_MS
+                : CLOSING_SPOKEN_ONLY_SPEAK_AFTER_SILENCE_MS
+            const shouldSpeak =
+                idle &&
+                (quietForMs >= speakAfterSilenceMs ||
+                    (urgent &&
+                        (quietForMs >= CLOSING_URGENT_SPEAK_AFTER_SILENCE_MS ||
+                            (lastLineEvent === 'agent_idle' && quietForMs >= CLOSING_AFTER_CLIENT_TURN_MS))))
+            if (shouldSpeak) {
+                log.info('closing push spoken', { session_id: sessionId, attempt, urgent })
+                if (closingContextAttempt !== attempt) {
+                    void closingDeliver(instruction).catch((err: unknown) => {
+                        log.warn('closing instruction delivery rejected', {
+                            session_id: sessionId,
+                            error: err instanceof Error ? err.message : String(err),
+                        })
+                    })
+                }
+                try {
+                    const handle = promptSpeech(instruction)
+                    closingSpeech = handle
+                    void handle
+                        .waitForPlayout()
+                        .catch(() => undefined)
+                        .then(() => {
+                            if (closingSpeech === handle) {
+                                closingSpeech = null
+                            }
+                        })
+                } catch (err: unknown) {
+                    closingSpeech = null
+                    log.warn('closing reply generation failed', {
+                        session_id: sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                    return false
+                }
+                closingContextAttempt = attempt
+                return true
+            }
+            if (
+                contextOnly &&
+                closingContextAttempt !== attempt &&
+                idle &&
+                lastLineEvent === 'agent_idle' &&
+                quietForMs >= CLOSING_AFTER_CLIENT_TURN_MS
+            ) {
+                closingContextAttempt = attempt
+                log.info('closing instruction delivered to context', { session_id: sessionId, attempt })
+                void closingDeliver(instruction).catch((err: unknown) => {
+                    log.warn('closing instruction delivery rejected', {
+                        session_id: sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                })
+                return false
+            }
+            if (closingContextAttempt !== attempt && closingDeferredLoggedAttempt !== attempt) {
+                closingDeferredLoggedAttempt = attempt
+                log.info('closing push deferred, the line is busy', {
+                    session_id: sessionId,
+                    attempt,
+                    manager_speaking: managerSpeaking,
+                    client_speaking: clientSpeaking,
+                    client_thinking: clientThinking,
+                    quiet_for_ms: quietForMs,
+                })
+            }
+            return false
+        }
+
+        /**
+         * Клієнт заговорює першим одразу після повернення менеджера. Тексту репліки тут немає
+         * навмисно: моделі дається рамка поведінки, а слова вона добирає щоразу заново -
+         * інакше на другому ж поверненні це прозвучало б як автовідповідач.
+         */
+        const deliverResumeReaction = createResumeReaction({
+            sessionConfig,
+            sessionId,
+            deliverInstruction: closingDeliver,
+            promptSpeech,
+            tracker,
+        })
+
+        /**
+         * Turns a refused hangup back into conversation. The developer message is what actually
+         * carries the instruction; the spoken reply only happens on the marker path, because the
+         * tool's own result already makes the model answer, and two pushes would talk over each
+         * other. Either way the line has to be free - cutting into a live turn reads as a glitch.
+         */
+        const carryOn = (instruction: string, source: 'tool' | 'marker'): void => {
+            void closingDeliver(instruction).catch((err: unknown) => {
+                log.warn('carry-on instruction delivery rejected', {
+                    session_id: sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
+            if (source === 'tool' || managerSpeaking || clientSpeaking) {
+                return
+            }
+            try {
+                promptSpeech(instruction)
+            } catch (err: unknown) {
+                log.warn('carry-on reply generation failed', {
+                    session_id: sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
+        }
+
+        const agentEndReason = (): VoiceEndReason =>
+            resolveAgentEndReason(closing.isOvertime(callClock.elapsedSeconds()))
+
+        // Whether the model stayed silent or answered without finishing the goodbye and calling
+        // end_call (a short acknowledgement and nothing more has been observed in practice), the
+        // decision to actually end the call belongs to the model, not to the app. Tools stay
+        // available so it can call end_call itself; only if even this explicit push produces
+        // nothing does the app fall back to ending it on its own.
+        const pushManagerEndNudge = (signal: ManagerEndSignal): void => {
+            if (hangupCommitted) {
+                return
+            }
+            if (!managerSpeaking && !clientSpeaking && managerEndNudgeReply === null) {
+                try {
+                    const handle = promptSpeech(managerEndInstruction(signal, sessionConfig.locale))
+                    managerEndNudgeReply = handle
+                    void handle
+                        .waitForPlayout()
+                        .catch(() => undefined)
+                        .then(() => {
+                            if (managerEndNudgeReply === handle) {
+                                managerEndNudgeReply = null
+                            }
+                        })
+                } catch (err: unknown) {
+                    managerEndNudgeReply = null
+                    log.warn('manager end nudge reply generation failed', {
+                        session_id: sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }
+            }
+            managerEndFallbackTimer = setTimeout(() => {
+                managerEndFallbackTimer = null
+                if (hangupCommitted) {
+                    return
+                }
+                endAfterFarewell(agentEndReason(), fallbackOutcome(signal))
+            }, MANAGER_END_NUDGE_FALLBACK_MS)
+        }
+
+        // Delivering an instruction here (rather than only watching for the tool call) used to
+        // race the model's own reply: the base "Ending the call" guidance already makes it say
+        // goodbye and call end_call on its own the moment the manager's utterance lands, and a
+        // developer-message update landing mid-generation could interrupt that in-flight speech.
+        // The end_call tool then treated the interruption as real and appended its own "finish
+        // the goodbye" line - the same closing phrase playing twice before the hangup. The timer
+        // below stays purely a safety net for the rare case the model never calls end_call.
+        const requestClosingReply = (signal: ManagerEndSignal): void => {
+            if (hangupCommitted || managerEndTimer !== null) {
+                return
+            }
+            const agentTurnCountAtSignal = agentTurnCount
+            managerEndTimer = setTimeout(() => {
+                managerEndTimer = null
+                if (hangupCommitted) {
+                    return
+                }
+                if (agentTurnCount === agentTurnCountAtSignal) {
+                    log.warn('model did not answer the manager end signal', {
+                        session_id: sessionId,
+                        signal,
+                    })
+                }
+                pushManagerEndNudge(signal)
+            }, MANAGER_END_REPLY_TIMEOUT_MS)
+        }
+
+        const latency = new LatencyTracker(session, sessionId)
+
+        session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (event) => {
+            clearFarewellTimer()
+            // Only words count as the manager breaking the silence: a VAD blip or an empty
+            // transcript must not reset the silence prompts, or the call never hangs up.
+            if (event.transcript.trim() !== '') {
+                cancelSilencePrompt()
+                latency.onManagerTranscript()
+                silence.onManagerActivity()
+            }
+            tracker.onManagerText(event.transcript, event.isFinal)
+            if (event.isFinal) {
+                realtimeHealth.onHealthy()
+                const signal = detectManagerEndSignal(event.transcript, sessionConfig.locale)
+                if (signal !== null) {
+                    requestClosingReply(signal)
+                } else {
+                    responseWatchdog.onManagerTurnEnded()
+                    managerReplyAwaited = true
+                }
+            }
+        })
+
+        session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (event) => {
+            if (event.item.type === 'message' && event.item.role === 'assistant' && event.item.textContent) {
+                const text = event.item.textContent
+                tracker.onClientText(text)
+                realtimeHealth.onHealthy()
+                responseWatchdog.onAgentActivity()
+                managerReplyAwaited = false
+
+                const repetition = repetitionGuard.check(text)
+                if (repetition.repeated) {
+                    nudger.nudge('repetition')
+                } else if (extractQuestions(text).some((question) => questionGuard.check(question).repeated)) {
+                    nudger.nudge('question_variety')
+                }
+
+                agentTurnCount += 1
+                if (pendingClosingAttempt !== null && closingContextAttempt === pendingClosingAttempt) {
+                    pendingClosingAttempt = null
+                }
+                const elapsedMs = Date.now() - startedAtMs
+                const pacing = pacingTracker.check(elapsedMs)
+                if (pacing.changed) {
+                    const trigger = pacingPhaseToNudge(pacing.phase)
+                    if (trigger !== null) {
+                        nudger.nudge(trigger)
+                    }
+                }
+
+                // The end_call tool is the primary path; this heuristic only covers the
+                // rare case where the model says goodbye without calling it. Gated on the same
+                // hard floor as commitHangup, not the old soft minimum - the model's own reasons
+                // for ending are not second-guessed here either.
+                const markerSeen = /\[END_CALL(?:\s*:\s*\w+\s*)?\]/i.test(text)
+                const elapsedSeconds = elapsedMs / 1000
+                if (
+                    !markerSeen &&
+                    looksLikeFarewell(text, sessionConfig.locale) &&
+                    elapsedSeconds >= HARD_FLOOR_SECONDS &&
+                    agentTurnCount >= MIN_AGENT_TURNS_FOR_FAREWELL
+                ) {
+                    scheduleFarewellHangup()
+                }
+            }
+        })
+
+        session.on(voice.AgentSessionEventTypes.UserStateChanged, (event) => {
+            lastLineActivityAtMs = Date.now()
+            lastLineEvent = 'other'
+            if (event.newState === 'speaking') {
+                managerSpeaking = true
+                managerHasSpoken = true
+                // Not a silence reset: Gemini reports input speech the moment a stage-direction
+                // text is sent, so the silence prompt itself would cancel and restart the count.
+                tracker.markSpeechStart('manager')
+            } else {
+                managerSpeaking = false
+                tracker.markSpeechEnd('manager')
+            }
+            publisher.state({
+                user: event.newState === 'speaking' ? 'speaking' : 'silent',
+            })
+        })
+
+        session.on(voice.AgentSessionEventTypes.AgentStateChanged, (event) => {
+            const activity = mapAgentState(event.newState)
+            lastLineActivityAtMs = Date.now()
+            lastLineEvent = activity === 'listening' ? 'agent_idle' : 'other'
+            promptSpeechController.onAgentState(event.newState)
+            clientThinking = activity === 'thinking'
+            if (activity === 'speaking') {
+                clientSpeaking = true
+                tracker.markSpeechStart('client')
+                realtimeHealth.onHealthy()
+                responseWatchdog.onAgentActivity()
+                managerReplyAwaited = false
+            } else {
+                clientSpeaking = false
+                tracker.markSpeechEnd('client')
+            }
+            if (event.oldState === 'speaking' && event.newState === 'listening' && !managerSpeaking) {
+                silence.armAfterAgentTurn()
+            }
+            publisher.state({ agent: activity })
+        })
+
+        const nudgeSilentModel = (): void => {
+            if (hangupCommitted || managerSpeaking || clientSpeaking || silentNudgeReply !== null) {
+                return
+            }
+            log.warn('no realtime response after the manager turn, nudging the model', {
+                session_id: sessionId,
+            })
+            try {
+                // Tools stay available here, unlike the false-interruption recovery below: the
+                // natural way out of a stalled, going-nowhere exchange may be for the client to
+                // say goodbye and hang up itself, and end_call is the only tool it needs for that.
+                const handle = promptSpeech(SILENT_RESPONSE_NUDGE_INSTRUCTION)
+                silentNudgeReply = handle
+                void handle
+                    .waitForPlayout()
+                    .catch(() => undefined)
+                    .then(() => {
+                        if (silentNudgeReply === handle) {
+                            silentNudgeReply = null
+                        }
+                    })
+            } catch (err: unknown) {
+                silentNudgeReply = null
+                log.warn('silent response nudge failed', {
+                    session_id: sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
+        }
+
+        // Cutting the room the moment the session is declared dead can chop off audio that is
+        // still playing - the nudge above may have landed a real reply just before the deadline.
+        // Wait for the client to actually go quiet first, same as every other hangup path; the
+        // cap keeps a stuck "speaking" state from holding a genuinely dead session open forever.
+        const endOnUnrecoverableError = (reason: 'error_budget_exhausted' | 'recovery_timeout'): void => {
+            if (hangupCommitted || unrecoverableErrorHandled) {
+                return
+            }
+            unrecoverableErrorHandled = true
+            log.error('realtime session unrecoverable', { session_id: sessionId, reason })
+            void endWhenSilent({
+                isSpeaking: () => clientSpeaking,
+                end: () => {
+                    publisher.ended('error')
+                    lifecycle.markEnded('error')
+                    void reportUsageIfAny()
+                        .catch((err: unknown) => {
+                            log.warn('error usage report failed', {
+                                session_id: sessionId,
+                                error: err instanceof Error ? err.message : String(err),
+                            })
+                        })
+                        .then(() =>
+                            reportEvent(config, sessionId, {
+                                event: 'ended',
+                                occurred_at: new Date().toISOString(),
+                                end_reason: 'error',
+                            }),
+                        )
+                },
+                sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                pollMs: HANGUP_SILENCE_POLL_MS,
+                maxWaitMs: HANGUP_SILENCE_MAX_WAIT_MS,
+                onTimeout: () => {
+                    log.warn('client still speaking at the unrecoverable-error deadline, ending anyway', {
+                        session_id: sessionId,
+                    })
+                },
+            })
+        }
+
+        session.on(voice.AgentSessionEventTypes.Error, (event) => {
+            const payload = event.error
+            const nested =
+                typeof payload === 'object' && payload !== null && 'error' in payload
+                    ? payload.error
+                    : payload
+            log.error('session error', {
+                session_id: sessionId,
+                error: nested instanceof Error ? nested.message : String(nested),
+                label:
+                    typeof payload === 'object' && payload !== null && 'label' in payload
+                        ? String(payload.label)
+                        : 'unknown',
+            })
+            const decision = realtimeHealth.onError()
+            if (decision.kind === 'recovering') {
+                log.warn('realtime error tolerated, waiting for the provider to recover', {
+                    session_id: sessionId,
+                    attempt: decision.attempt,
+                })
+                publisher.state({ agent: 'connecting' })
+                return
+            }
+            endOnUnrecoverableError(decision.reason)
+        })
+
+        session.on(voice.AgentSessionEventTypes.Close, (event) => {
+            log.info('session closed', { session_id: sessionId, reason: String(event.reason) })
+            if (
+                event.reason !== 'error' ||
+                hangupCommitted ||
+                lifecycle.ended ||
+                lifecycle.isDetached
+            ) {
+                return
+            }
+            hangupCommitted = true
+            clearManagerEndTimer()
+            log.error('realtime session closed with an error, ending the call', { session_id: sessionId })
+            control.endSession('error')
+        })
+
+        session.on(voice.AgentSessionEventTypes.AgentFalseInterruption, (event) => {
+            log.warn('agent false interruption', {
+                session_id: sessionId,
+                resumed: event.resumed,
+            })
+            // Native Gemini output cannot always be paused and resumed by LiveKit. Its transcript
+            // may already have reached the UI while the audio has been discarded. A false
+            // interruption means there was no real manager turn, so make the missed reply audible
+            // instead of leaving the caller with silent text.
+            if (
+                realtime.provider !== 'gemini' ||
+                !realtime.canGenerateReply ||
+                hangupCommitted ||
+                event.resumed ||
+                geminiInterruptedReplyRecovery ||
+                managerSpeaking ||
+                closingSpeech !== null
+            ) {
+                return
+            }
+            geminiInterruptedReplyRecovery = true
+            const recovery = session.generateReply({
+                instructions: GEMINI_INTERRUPTED_REPLY_INSTRUCTION,
+                allowInterruptions: false,
+                toolChoice: 'none',
+            })
+            void recovery
+                .waitForPlayout()
+                .catch(() => undefined)
+                .finally(() => {
+                    geminiInterruptedReplyRecovery = false
+                })
+        })
+
+        await session.start({
+            agent,
+            room: ctx.room,
+            // A page reload leaves the room and re-joins under the same identity. The runtime's
+            // default reads that leave as the end of the call and closes the session, which turned
+            // every refresh into a dead call; the absence window below decides that instead.
+            inputOptions: {
+                ...MANAGER_RELOAD_INPUT_OPTIONS,
+            },
+        })
+        await ctx.connect()
+        control.attach()
+
+        const realtimeRecoveryTimer = setInterval(() => {
+            const decision = realtimeHealth.checkRecovery()
+            if (decision !== null && decision.kind === 'fatal') {
+                endOnUnrecoverableError(decision.reason)
+                return
+            }
+            const watchdogDecision = responseWatchdog.check()
+            if (watchdogDecision.kind === 'nudge') {
+                nudgeSilentModel()
+            } else if (watchdogDecision.kind === 'fatal') {
+                endOnUnrecoverableError('recovery_timeout')
+            }
+        }, REALTIME_RECOVERY_CHECK_INTERVAL_MS)
+
+        const presence = attachManagerPresence({
+            room: ctx.room,
+            sessionId,
+            absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
+            onAbsent: () => {
+                // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
+                // дедлайну - учень має шанс повернутись і договорити.
+                control.detachSession()
+            },
+        })
+        const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
+        control.setPacingTimer(pacingTimer)
+        const endIfClosedByOrchestrator = createOrchestratorDeadlineProbe({
+            config,
+            sessionId,
+            isPastEndBy: (elapsedSeconds) => closing.isPastEndBy(elapsedSeconds),
+            isHangupCommitted: () => hangupCommitted,
+            commitHangup: () => {
+                hangupCommitted = true
+            },
+            clearManagerEndTimer,
+            endAfterFarewell: () => endAfterFarewell('timeout', 'timeout'),
+        })
+        const closingTimer = setInterval(() => {
+            void handleManagerSilence()
+            if (callClock.isPaused()) {
+                return
+            }
+            const elapsedSeconds = callClock.elapsedSeconds()
+            endIfClosedByOrchestrator(elapsedSeconds)
+            const action = closing.check(elapsedSeconds)
+            const spokenOnlyClosing = !supportsContextOnlyInstructions(realtime.provider) && realtime.canGenerateReply
+            if (spokenOnlyClosing) {
+                if (!finalClosingPushDone && pendingClosingAttempt === null && closing.isPastEndBy(elapsedSeconds)) {
+                    pendingClosingAttempt = FINAL_WRAP_UP_ATTEMPT
+                }
+            } else if (action.kind === 'wrap_up') {
+                pendingClosingAttempt = action.attempt
+            }
+            if (pendingClosingAttempt !== null && pushClosing(pendingClosingAttempt)) {
+                pendingClosingAttempt = null
+                if (spokenOnlyClosing) {
+                    finalClosingPushDone = true
+                }
+            }
+        }, CLOSING_CHECK_INTERVAL_MS)
+        control.setClosingTimer(closingTimer)
+
+        // Zero of the transcript clock: only after the orchestrator has received
+        // "started" and kicked off egress. Rebasing later by the first spoken turn
+        // confused dead air before anyone talks with recording lead-in and made every
+        // timecode land ~1s ahead of the audio in the player.
+        await reportSessionStarted(config, sessionId, publisher)
+
+        // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
+        // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.
+        if (sessionConfig.isResume) {
+            reportManagerReturned(config, sessionId)
+        }
+
+        if (sessionConfig.isResume) {
+            // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер
+            // підписався на трек, іде в порожнечу - людина бачить екран дзвінка, де клієнт
+            // мовчить, хоча агент "уже сказав".
+            startResumeGreeting({
+                sessionId,
+                waitForListener: waitForGreetingListener,
+                greet: deliverResumeReaction,
+            })
+        }
+
+        if (sessionConfig.greetingMode === 'agent_first' && !sessionConfig.isResume) {
+            startAgentFirstGreeting({
+                session,
+                sessionId,
+                provider: realtime.provider,
+                promptSpeech,
+                waitForListener: waitForGreetingListener,
+                hasManagerSpoken: () => managerHasSpoken,
+            })
+        }
+
+        registerShutdownRuntime({
+            ctx,
+            config,
+            sessionId,
+            disposeGreeting: greetingListener.dispose,
+            stopResources: () => {
+                silence.disarm()
+                clearFarewellTimer()
+                clearManagerEndTimer()
+                clearInterval(realtimeRecoveryTimer)
+                presence.stop()
+                control.clearDurationTimer()
+            },
+            isEnded: () => lifecycle.ended,
+            isDetached: () => lifecycle.isDetached,
+            markEnded: lifecycle.markEnded,
+            publishEnded: (reason) => publisher.ended(reason),
+            reportUsage: reportUsageIfAny,
+        })
+    },
+})
