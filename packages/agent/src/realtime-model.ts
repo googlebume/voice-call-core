@@ -1,8 +1,11 @@
 import { EndSensitivity, StartSensitivity, ThinkingLevel, type ThinkingConfig } from '@google/genai'
 import * as openai from '@livekit/agents-plugin-openai'
 import * as google from '@livekit/agents-plugin-google'
+import { voice } from '@livekit/agents'
+import { buildAgentInstructions, buildTimingGuidance } from './agent-instructions.js'
 import type { AgentSessionConfig } from './session-config.js'
 import type { WorkerConfig } from './config.js'
+import { GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS } from './runtime-constants.js'
 import { buildInputAudioTranscription } from './transcription.js'
 
 export type RealtimeProvider = 'openai' | 'gemini'
@@ -17,6 +20,37 @@ export interface RealtimeModelHandle {
     model: string
     canGenerateReply: boolean
     sendRealtimeText: (text: string) => boolean
+}
+
+export interface RealtimeSessionHandle {
+    instructions: string
+    realtime: RealtimeModelHandle
+    session: voice.AgentSession
+}
+
+export function createRealtimeSession(
+    sessionConfig: AgentSessionConfig,
+    workerConfig: WorkerConfig,
+): RealtimeSessionHandle {
+    const timingGuidance =
+        !supportsContextOnlyInstructions(sessionConfig.provider) &&
+        sessionConfig.overtimeAfterSeconds <= 0
+            ? buildTimingGuidance(sessionConfig.durationLimitSeconds ?? 0)
+            : ''
+    const baseInstructions = buildAgentInstructions(sessionConfig.systemPrompt)
+    const instructions =
+        timingGuidance === '' ? baseInstructions : `${baseInstructions}\n\n${timingGuidance}`
+    const realtime = createRealtimeModel(
+        { ...sessionConfig, systemPrompt: instructions },
+        workerConfig,
+    )
+    const session = new voice.AgentSession({
+        llm: realtime.llm,
+        ...(realtime.provider === 'gemini'
+            ? { forwardAudioIdleTimeout: GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS }
+            : {}),
+    })
+    return { instructions, realtime, session }
 }
 
 function geminiStartSensitivity(value: WorkerConfig['geminiStartSensitivity']): StartSensitivity {

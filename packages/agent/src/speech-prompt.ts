@@ -1,4 +1,10 @@
 import type { voice } from '@livekit/agents'
+import { log } from './logger.js'
+import type { RealtimeModelHandle } from './realtime-model.js'
+import {
+    GEMINI_OPENING_INSTRUCTION,
+    PROMPTED_SPEECH_TIMEOUT_MS,
+} from './runtime-constants.js'
 
 export interface PromptedSpeech {
     waitForPlayout(): Promise<void>
@@ -54,5 +60,54 @@ export class ServerInitiatedSpeech implements PromptedSpeech {
         this.settled = true
         clearTimeout(this.timer)
         this.resolveDone()
+    }
+}
+
+export interface PromptSpeechController {
+    prompt: (
+        instructions: string | undefined,
+        options?: { allowInterruptions?: boolean; toolChoice?: 'none' },
+    ) => PromptedSpeech
+    onAgentState: (state: voice.AgentState) => void
+}
+
+export function createPromptSpeechController(
+    session: voice.AgentSession,
+    realtime: RealtimeModelHandle,
+    sessionId: string,
+): PromptSpeechController {
+    const serverInitiatedSpeeches = new Set<ServerInitiatedSpeech>()
+    return {
+        prompt: (
+            instructions,
+            options: { allowInterruptions?: boolean; toolChoice?: 'none' } = {},
+        ): PromptedSpeech => {
+            if (realtime.canGenerateReply) {
+                return session.generateReply({
+                    ...(instructions === undefined ? {} : { instructions }),
+                    ...options,
+                })
+            }
+            const speech = new ServerInitiatedSpeech(PROMPTED_SPEECH_TIMEOUT_MS)
+            if (
+                !realtime.sendRealtimeText(
+                    stageDirection(instructions ?? GEMINI_OPENING_INSTRUCTION),
+                )
+            ) {
+                log.warn('realtime text prompt is not available yet', { session_id: sessionId })
+                speech.interrupt()
+                return speech
+            }
+            serverInitiatedSpeeches.add(speech)
+            void speech.waitForPlayout().then(() => {
+                serverInitiatedSpeeches.delete(speech)
+            })
+            return speech
+        },
+        onAgentState: (state): void => {
+            for (const speech of serverInitiatedSpeeches) {
+                speech.onAgentState(state)
+            }
+        },
     }
 }

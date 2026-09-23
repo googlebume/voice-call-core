@@ -1,4 +1,8 @@
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
+import { log } from './logger.js'
+import type { AgentSessionConfig } from './session-config.js'
+import type { PromptedSpeech } from './speech-prompt.js'
+import type { TurnTracker } from './turn-tracker.js'
 
 /**
  * Менеджер зник посеред розмови і повернувся. Жива людина на тому кінці дроту не вдала б, що
@@ -25,6 +29,59 @@ export interface ResumeInstructionInput {
     previousLines: readonly string[]
     remainingSeconds: number
     locale?: AgentLocale
+}
+
+interface ResumeReactionOptions {
+    sessionConfig: AgentSessionConfig
+    sessionId: string
+    deliverInstruction: (instruction: string) => Promise<unknown>
+    promptSpeech: (instruction: string) => PromptedSpeech
+    tracker: TurnTracker
+}
+
+export function createResumeReaction(options: ResumeReactionOptions): () => void {
+    return (): void => {
+        if (options.sessionConfig.history.length === 0) {
+            log.info('resume without any history, staying silent', {
+                session_id: options.sessionId,
+            })
+            return
+        }
+        if (options.sessionConfig.remainingSeconds <= 0) {
+            return
+        }
+        const instruction = buildResumeInstruction({
+            tone: resolveResumeTone(
+                options.sessionConfig.awaySeconds,
+                options.sessionConfig.resumeCount,
+            ),
+            awaySeconds: options.sessionConfig.awaySeconds,
+            resumeCount: options.sessionConfig.resumeCount,
+            previousLines: options.sessionConfig.previousResumeLines,
+            remainingSeconds: options.sessionConfig.remainingSeconds,
+            locale: options.sessionConfig.locale,
+        })
+        log.info('resume reaction', {
+            session_id: options.sessionId,
+            resume_count: options.sessionConfig.resumeCount,
+            away_seconds: options.sessionConfig.awaySeconds,
+        })
+        void options.deliverInstruction(instruction).catch((err: unknown) => {
+            log.warn('resume instruction delivery rejected', {
+                session_id: options.sessionId,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
+        try {
+            options.tracker.markNextAgentTurnAsResumeReaction()
+            options.promptSpeech(instruction)
+        } catch (err: unknown) {
+            log.warn('resume reply generation failed', {
+                session_id: options.sessionId,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+    }
 }
 
 /**

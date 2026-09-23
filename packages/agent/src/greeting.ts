@@ -52,3 +52,169 @@ export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<
     deps.greet()
     return outcome
 }
+
+export interface BrowserAudioReadyWaiter {
+    waitForListener: () => Promise<void>
+    dispose: () => void
+}
+
+export function createBrowserAudioReadyWaiter(ctx: JobContext): BrowserAudioReadyWaiter {
+    let browserAudioReady = false
+    let resolveBrowserAudioReady!: () => void
+    const browserAudioReadyPromise = new Promise<void>((resolve) => {
+        resolveBrowserAudioReady = resolve
+    })
+    const onBrowserAudioReady = (
+        _payload: Uint8Array,
+        participant?: Parameters<typeof isManagerParticipant>[0],
+        _kind?: unknown,
+        topic?: string,
+    ): void => {
+        if (
+            topic !== VOICE_TOPIC_BROWSER_READY ||
+            participant === undefined ||
+            !isManagerParticipant(participant)
+        ) {
+            return
+        }
+        browserAudioReady = true
+        resolveBrowserAudioReady()
+    }
+    ctx.room.on(RoomEvent.DataReceived, onBrowserAudioReady)
+
+    return {
+        waitForListener: async (): Promise<void> => {
+            await ctx.waitForParticipant()
+            if (!browserAudioReady) {
+                await browserAudioReadyPromise
+            }
+        },
+        dispose: (): void => {
+            ctx.room.off(RoomEvent.DataReceived, onBrowserAudioReady)
+        },
+    }
+}
+
+interface AgentFirstGreetingOptions {
+    session: voice.AgentSession
+    sessionId: string
+    provider: RealtimeProvider
+    promptSpeech: (instruction: string | undefined) => PromptedSpeech
+    waitForListener: () => Promise<void>
+    hasManagerSpoken: () => boolean
+}
+
+export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): void {
+    let greeted = false
+    let pendingGreeting: PromptedSpeech | null = null
+    const cancelUnplayedGreeting = (event: { newState: voice.UserState }): void => {
+        if (event.newState !== 'speaking' || greeted || pendingGreeting === null) {
+            return
+        }
+        try {
+            pendingGreeting.interrupt()
+        } catch (err: unknown) {
+            log.warn('unplayed greeting interruption failed', {
+                session_id: options.sessionId,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+        pendingGreeting = null
+    }
+    options.session.on(voice.AgentSessionEventTypes.UserStateChanged, cancelUnplayedGreeting)
+    options.session.on(voice.AgentSessionEventTypes.AgentStateChanged, (event) => {
+        if (event.newState === 'speaking') {
+            greeted = true
+            pendingGreeting = null
+            options.session.off(
+                voice.AgentSessionEventTypes.UserStateChanged,
+                cancelUnplayedGreeting,
+            )
+        }
+    })
+    const greetWithRetry = (attempt: number): void => {
+        if (options.hasManagerSpoken()) {
+            log.info('agent-first greeting skipped because the manager spoke first', {
+                session_id: options.sessionId,
+            })
+            return
+        }
+        pendingGreeting = options.promptSpeech(
+            options.provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined,
+        )
+        setTimeout(() => {
+            if (greeted) {
+                return
+            }
+            if (options.hasManagerSpoken()) {
+                log.info('agent-first greeting retry skipped because the manager spoke', {
+                    session_id: options.sessionId,
+                    attempt,
+                })
+                return
+            }
+            log.warn('agent-first greeting produced no reply in time', {
+                session_id: options.sessionId,
+                attempt,
+            })
+            if (attempt < GREETING_MAX_ATTEMPTS) {
+                greetWithRetry(attempt + 1)
+            }
+        }, GREETING_RETRY_DELAY_MS)
+    }
+    void greetOnManagerJoin({
+        waitForManager: options.waitForListener,
+        greet: () => {
+            greetWithRetry(1)
+        },
+        timeoutMs: GREETING_WAIT_TIMEOUT_MS,
+        settleMs: GREETING_MEDIA_SETTLE_MS,
+        onOutcome: (outcome) => {
+            if (outcome === 'greeted') {
+                return
+            }
+            log.warn('greeting without a confirmed manager', {
+                session_id: options.sessionId,
+                outcome,
+            })
+        },
+    })
+}
+
+interface ResumeGreetingOptions {
+    sessionId: string
+    waitForListener: () => Promise<void>
+    greet: () => void
+}
+
+export function startResumeGreeting(options: ResumeGreetingOptions): void {
+    void greetOnManagerJoin({
+        waitForManager: options.waitForListener,
+        greet: options.greet,
+        timeoutMs: GREETING_WAIT_TIMEOUT_MS,
+        settleMs: GREETING_MEDIA_SETTLE_MS,
+        onOutcome: (outcome) => {
+            if (outcome === 'greeted') {
+                return
+            }
+            log.warn('resume reaction without a confirmed manager', {
+                session_id: options.sessionId,
+                outcome,
+            })
+        },
+    })
+}
+import { voice, type JobContext } from '@livekit/agents'
+import { RoomEvent } from '@livekit/rtc-node'
+import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
+import { log } from './logger.js'
+import { isManagerParticipant } from './presence.js'
+import type { RealtimeProvider } from './realtime-model.js'
+import {
+    GEMINI_OPENING_INSTRUCTION,
+    GREETING_MAX_ATTEMPTS,
+    GREETING_MEDIA_SETTLE_MS,
+    GREETING_RETRY_DELAY_MS,
+    GREETING_WAIT_TIMEOUT_MS,
+} from './runtime-constants.js'
+import type { PromptedSpeech } from './speech-prompt.js'
