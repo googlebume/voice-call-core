@@ -67,6 +67,10 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 	}{
 		{"gpt-realtime-2.1", aimodel.ProviderOpenAI, "gpt-realtime-2.1", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 24, OutputAudio: 64}},
 		{"gpt-realtime-2.1-mini", aimodel.ProviderOpenAI, "gpt-realtime-2.1-mini", aiusage.Price{Input: 0.6, CachedInput: 0.06, InputAudio: 10, CachedInputAudio: 0.3, Output: 2.4, OutputAudio: 20}},
+		{"gpt-realtime", aimodel.ProviderOpenAI, "gpt-realtime", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-realtime-1.5", aimodel.ProviderOpenAI, "gpt-realtime-1.5", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-realtime snapshot", aimodel.ProviderOpenAI, "gpt-realtime-2025-08-28", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-6-luna", aimodel.ProviderOpenAI, "gpt-6-luna", aiusage.Price{Input: 0.1, CachedInput: 0.01, Output: 0.5}},
 		{"gemini-3.8-live", aimodel.ProviderGemini, "gemini-3.8-live", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
 		{"gemini-3.8-live-extended-thinking", aimodel.ProviderGemini, "gemini-3.8-live-extended-thinking", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
 		{"gemini-3.1-flash-live-preview", aimodel.ProviderGemini, "gemini-3.1-flash-live-preview", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
@@ -74,7 +78,7 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := book[aiusage.PriceKey{Provider: tt.provider, Model: tt.model}]
+			got, ok := book.PriceOf(tt.provider, tt.model)
 			if !ok {
 				t.Fatalf("no price for %s/%s", tt.provider, tt.model)
 			}
