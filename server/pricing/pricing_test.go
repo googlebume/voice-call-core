@@ -84,3 +84,30 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAliases(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{"alias shares price", `[{"provider":"gemini","model":"gemini-3.8-live","input":3,"output":12,"aliases":["gemini-3.8-live-latest"]}]`, false},
+		{"alias collides with row", `[{"provider":"openai","model":"gpt-4o","input":1,"output":1,"aliases":["gpt-4o-x"]},{"provider":"openai","model":"gpt-4o-x","input":2,"output":2}]`, true},
+		{"invalid alias", `[{"provider":"openai","model":"gpt-4o","input":1,"output":1,"aliases":[""]}]`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			book, err := Parse([]byte(tt.raw))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			alias, ok := book.PriceOf(aimodel.ProviderGemini, "gemini-3.8-live-latest")
+			if !ok || alias.Input != 3 {
+				t.Fatalf("alias price = %+v, %v", alias, ok)
+			}
+		})
+	}
+}

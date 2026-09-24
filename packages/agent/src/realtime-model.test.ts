@@ -180,6 +180,7 @@ describe('createRealtimeModel', () => {
             { model: 'gpt-realtime-2.1', reasoning: { effort: 'low' } },
             { model: 'gpt-realtime-2.1-mini', reasoning: { effort: 'low' } },
             { model: 'gpt-realtime-mini', reasoning: undefined },
+            { model: 'gpt-realtime-2025-08-28', reasoning: undefined },
         ]
         for (const { model, reasoning } of cases) {
             const handle = createRealtimeModel({ ...baseConfig, realtimeModel: model }, baseWorker)
