@@ -143,6 +143,51 @@ describe('createRealtimeModel', () => {
         expect(options['thinkingConfig']).toEqual({ thinkingLevel: 'MINIMAL' })
     })
 
+    test('omits thinking and language for gemini-3.8-live and blocks on tools', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.8-live',
+        }, baseWorker)
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['thinkingConfig']).toBeUndefined()
+        expect(options['language']).toBeUndefined()
+        expect(options['toolBehavior']).toBe('BLOCKING')
+    })
+
+    test('uses a low thinking level and async tools for gemini-3.8-live-extended-thinking', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.8-live-extended-thinking',
+        }, baseWorker)
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['thinkingConfig']).toEqual({ thinkingLevel: 'LOW' })
+        expect(options['language']).toBeUndefined()
+        expect(options['toolBehavior']).toBe('NON_BLOCKING')
+    })
+
+    test('sends low reasoning effort to gpt-realtime-2 models only', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const cases: ReadonlyArray<{ model: string; reasoning: unknown }> = [
+            { model: 'gpt-realtime-2.1', reasoning: { effort: 'low' } },
+            { model: 'gpt-realtime-2.1-mini', reasoning: { effort: 'low' } },
+            { model: 'gpt-realtime-mini', reasoning: undefined },
+        ]
+        for (const { model, reasoning } of cases) {
+            const handle = createRealtimeModel({ ...baseConfig, realtimeModel: model }, baseWorker)
+            const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+            expect(options['reasoning']).toEqual(reasoning)
+        }
+    })
+
     test('keeps a long Gemini utterance open across natural pauses', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['GEMINI_API_KEY'] = 'test-gemini-key'

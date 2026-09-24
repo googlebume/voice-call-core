@@ -1,4 +1,4 @@
-import { EndSensitivity, StartSensitivity, ThinkingLevel, type ThinkingConfig } from '@google/genai'
+import { EndSensitivity, StartSensitivity } from '@google/genai'
 import * as openai from '@livekit/agents-plugin-openai'
 import * as google from '@livekit/agents-plugin-google'
 import { voice } from '@livekit/agents'
@@ -7,6 +7,7 @@ import type { AgentSessionConfig } from './session-config.js'
 import type { WorkerConfig } from './config.js'
 import { GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS } from './runtime-constants.js'
 import { buildInputAudioTranscription } from './transcription.js'
+import { geminiLiveCapabilities, openAIRealtimeCapabilities } from './realtime-capabilities.js'
 
 export type RealtimeProvider = 'openai' | 'gemini'
 
@@ -79,20 +80,6 @@ function geminiLanguage(locale: AgentSessionConfig['locale']): string {
     return locales[locale]
 }
 
-/**
- * Gemini Live вмикає динамічне «мислення» за замовчуванням: після кінця репліки менеджера
- * модель спершу думає і лише потім починає говорити, тож пауза перед відповіддю тягнеться
- * секундами там, де OpenAI Realtime відповідає одразу. Для тренажера продажів це прямий
- * дефект: клієнт має реагувати як людина в телефонній розмові, а не як чат.
- *
- * Бюджет у токенах розуміють моделі 2.5; лінійка 3.x приймає натомість рівень мислення.
- */
-function geminiThinkingConfig(model: string): ThinkingConfig {
-    return model.includes('-3.')
-        ? { thinkingLevel: ThinkingLevel.MINIMAL }
-        : { thinkingBudget: 0 }
-}
-
 function geminiApiKey(): string | undefined {
     // Keep the worker compatible with the aliases already accepted by the AI service and
     // documented in .env.example. Deployments often configure only AI_GEMINI_API_KEY.
@@ -116,6 +103,7 @@ export function createRealtimeModel(
                 'one of GEMINI_API_KEY, AI_GEMINI_API_KEY, or GOOGLE_GENAI_API_KEY is required to create Gemini RealtimeModel',
             )
         }
+        const capabilities = geminiLiveCapabilities(cfg.realtimeModel)
         const llm = new google.realtime.RealtimeModel({
             apiKey,
             model: cfg.realtimeModel,
@@ -129,10 +117,15 @@ export function createRealtimeModel(
             instructions: cfg.systemPrompt,
             // Мова прибита до локалі сесії - той самий захист, що на OpenAI:
             // без неї STT на коротких репліках вигадує мову поза локалізацією.
-            language: geminiLanguage(cfg.locale),
+            ...(capabilities.acceptsLanguageCode ? { language: geminiLanguage(cfg.locale) } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
-            thinkingConfig: geminiThinkingConfig(cfg.realtimeModel),
+            ...(capabilities.thinkingConfig === undefined
+                ? {}
+                : { thinkingConfig: capabilities.thinkingConfig }),
+            ...(capabilities.toolBehavior === undefined
+                ? {}
+                : { toolBehavior: capabilities.toolBehavior }),
             // Gemini's own detector is materially better at streaming transcription than a
             // local VAD, especially across quiet Ukrainian syllables. Its activity must
             // retain the default interruption behaviour: if a server endpoint is premature
@@ -166,8 +159,10 @@ export function createRealtimeModel(
         throw new Error('OPENAI_API_KEY is required to create RealtimeModel')
     }
 
+    const reasoningEffort = openAIRealtimeCapabilities(cfg.realtimeModel).reasoningEffort
     return { llm: new openai.realtime.RealtimeModel({
         apiKey,
+        ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         model: cfg.realtimeModel,
         voice: cfg.realtimeVoice,
         temperature: cfg.temperature,

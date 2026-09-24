@@ -59,7 +59,7 @@ export function loadConfig(): WorkerConfig {
 
     const voiceOrchUrl = readRequired('AGENT_WORKER_VOICE_ORCH_URL', missing)
     const internalToken = readRequired('VOICE_AGENT_INTERNAL_TOKEN', missing)
-    const realtimeModelFallback = process.env['OPENAI_REALTIME_MODEL']?.trim() || 'gpt-realtime-2'
+    const realtimeModelFallback = process.env['OPENAI_REALTIME_MODEL']?.trim() || 'gpt-realtime-2.1'
     const transcribeModelFallback =
         process.env['OPENAI_TRANSCRIBE_MODEL']?.trim() || 'gpt-4o-mini-transcribe'
     const defaultVoice = process.env['OPENAI_REALTIME_VOICE']?.trim() || 'marin'

@@ -52,3 +52,35 @@ func TestLoadEnvOverrideReplacesBook(t *testing.T) {
 		t.Fatal("env override must not keep embedded models")
 	}
 }
+
+func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
+	t.Setenv("AI_MODEL_PRICES", "")
+	book, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	tests := []struct {
+		name     string
+		provider aimodel.Provider
+		model    string
+		want     aiusage.Price
+	}{
+		{"gpt-realtime-2.1", aimodel.ProviderOpenAI, "gpt-realtime-2.1", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 24, OutputAudio: 64}},
+		{"gpt-realtime-2.1-mini", aimodel.ProviderOpenAI, "gpt-realtime-2.1-mini", aiusage.Price{Input: 0.6, CachedInput: 0.06, InputAudio: 10, CachedInputAudio: 0.3, Output: 2.4, OutputAudio: 20}},
+		{"gemini-3.8-live", aimodel.ProviderGemini, "gemini-3.8-live", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-3.8-live-extended-thinking", aimodel.ProviderGemini, "gemini-3.8-live-extended-thinking", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-3.1-flash-live-preview", aimodel.ProviderGemini, "gemini-3.1-flash-live-preview", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-2.5-flash-native-audio-preview-12-2025", aimodel.ProviderGemini, "gemini-2.5-flash-native-audio-preview-12-2025", aiusage.Price{Input: 0.5, InputAudio: 3, Output: 2, OutputAudio: 12}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := book[aiusage.PriceKey{Provider: tt.provider, Model: tt.model}]
+			if !ok {
+				t.Fatalf("no price for %s/%s", tt.provider, tt.model)
+			}
+			if got != tt.want {
+				t.Fatalf("price = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
