@@ -1,4 +1,4 @@
-import { llm } from '@livekit/agents'
+import { llm, voice } from '@livekit/agents'
 import { z } from 'zod'
 import type { HangupRequest } from './early-hangup.js'
 import type { EndCallOutcome } from './end-marker.js'
@@ -150,7 +150,7 @@ export function createEndCallTool(
                 })
                 return hangupDeferredReply
             }
-            return 'ok'
+            throw new voice.StopResponse()
         },
     })
 }
