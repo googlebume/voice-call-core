@@ -137,6 +137,49 @@ describe('ResponseWatchdog', () => {
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
 
+    test('пауза дзвінка скидає очікування: ні nudge, ні fatal, поки вона триває', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onManagerTurnEnded()
+        time.advance(3_000)
+        watchdog.setPaused(true)
+        time.advance(60_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
+
+    test('хід менеджера, що дійшов під час паузи дзвінка, не запускає очікування', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.setPaused(true)
+        watchdog.onManagerTurnEnded()
+        watchdog.onManagerSpeaking(false)
+        time.advance(60_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+        watchdog.setPaused(false)
+        time.advance(60_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
+
+    test('після зняття паузи дзвінка сторож знову працює як раніше', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({
+            ...DEFAULT_RESPONSE_WATCHDOG,
+            nudgeAfterMs: 6_000,
+            fatalAfterMs: 14_000,
+            now: time.now,
+        })
+        watchdog.onManagerTurnEnded()
+        time.advance(6_000)
+        expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        watchdog.setPaused(true)
+        watchdog.setPaused(false)
+        watchdog.onManagerTurnEnded()
+        time.advance(6_000)
+        expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        time.advance(8_000)
+        expect(watchdog.check()).toEqual({ kind: 'fatal' })
+    })
+
     test('без очікування onManagerSpeaking(false) нічого не запускає', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })

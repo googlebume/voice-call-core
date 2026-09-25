@@ -40,6 +40,15 @@ export class ManagerSilenceWatch {
         this.armed = false
     }
 
+    restartAfterPause(): void {
+        this.promptCount = Math.min(this.promptCount, Math.max(0, this.options.maxPrompts - 1))
+        if (this.pending) {
+            return
+        }
+        this.sinceMs = this.options.now()
+        this.armed = true
+    }
+
     check(blocked: boolean): ManagerSilenceDecision {
         if (!this.armed || this.pending) {
             return { kind: 'none' }

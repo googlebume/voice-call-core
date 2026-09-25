@@ -93,6 +93,22 @@ describe('createEndCallTool', () => {
         )
     })
 
+    test('does not speak the rest of an interrupted farewell while the call is paused', async () => {
+        const onEndCall = mock()
+        const generateReply = mock()
+        const tool = createEndCallTool({ sessionId: 's1', onEndCall, isPaused: () => true })
+
+        await expectHangup(
+            tool.execute(
+                { outcome: 'refusal' },
+                toolOptions({ waitForPlayout: async () => undefined, interrupted: true, generateReply }),
+            ),
+        )
+
+        expect(generateReply).not.toHaveBeenCalled()
+        expect(onEndCall).toHaveBeenCalledWith('refusal')
+    })
+
     test('does not add a closing turn when the farewell played out in full', async () => {
         const generateReply = mock()
         const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })

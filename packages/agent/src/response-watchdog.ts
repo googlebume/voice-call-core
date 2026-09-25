@@ -17,12 +17,22 @@ export class ResponseWatchdog {
     private waitingSinceMs: number | null = null
     private nudged = false
     private managerSpeaking = false
+    private paused = false
 
     constructor(options: ResponseWatchdogOptions) {
         this.options = options
     }
 
+    setPaused(paused: boolean): void {
+        this.paused = paused
+        this.waitingSinceMs = null
+        this.nudged = false
+    }
+
     onManagerTurnEnded(): void {
+        if (this.paused) {
+            return
+        }
         this.waitingSinceMs = this.options.now()
         this.nudged = false
     }
@@ -43,7 +53,7 @@ export class ResponseWatchdog {
     }
 
     check(): ResponseWatchdogDecision {
-        if (this.waitingSinceMs === null || this.managerSpeaking) {
+        if (this.paused || this.waitingSinceMs === null || this.managerSpeaking) {
             return { kind: 'ok' }
         }
         const elapsed = this.options.now() - this.waitingSinceMs

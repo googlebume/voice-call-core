@@ -15,6 +15,7 @@ export interface EndCallToolOptions {
      */
     onEndCall: (outcome: EndCallOutcome) => HangupRequest | void
     finishInterruptedFarewell?: boolean
+    isPaused?: () => boolean
 }
 
 const END_CALL_DESCRIPTION =
@@ -130,7 +131,11 @@ export function createEndCallTool(
             // still playing right now. Hanging up here would cut the client off mid-word.
             await playedOut(ctx.waitForPlayout(), options.sessionId, 'farewell')
 
-            if (ctx.speechHandle.interrupted && options.finishInterruptedFarewell !== false) {
+            if (
+                ctx.speechHandle.interrupted &&
+                options.finishInterruptedFarewell !== false &&
+                options.isPaused?.() !== true
+            ) {
                 log.info('farewell was interrupted, finishing it before the hangup', {
                     session_id: options.sessionId,
                     outcome,
