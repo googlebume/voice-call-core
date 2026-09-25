@@ -68,8 +68,17 @@ func (m *Memory) Allow(key string) bool {
 // AllowN atomically takes n tokens from the key's bucket: either all of them
 // are available and consumed, or none are.
 func (m *Memory) AllowN(key string, n int) bool {
+	allowed, _ := m.take(key, n)
+	return allowed
+}
+
+func (m *Memory) Reserve(key string) (bool, time.Duration) {
+	return m.take(key, 1)
+}
+
+func (m *Memory) take(key string, n int) (bool, time.Duration) {
 	if n <= 0 {
-		return true
+		return true, 0
 	}
 	now := m.now().UTC()
 	m.mu.Lock()
@@ -90,10 +99,11 @@ func (m *Memory) AllowN(key string, n int) bool {
 	}
 	b.expiresAt = now.Add(m.cfg.TTL)
 	if b.tokens < n {
-		return false
+		missing := time.Duration(n-b.tokens) * m.cfg.RefillRate
+		return false, max(b.lastRefill.Add(missing).Sub(now), 0)
 	}
 	b.tokens -= n
-	return true
+	return true, 0
 }
 
 func (m *Memory) Reset(key string) {

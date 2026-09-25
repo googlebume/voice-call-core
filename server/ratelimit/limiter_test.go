@@ -95,3 +95,22 @@ func TestRefillNeverExceedsCapacity(t *testing.T) {
 		t.Fatalf("bucket refilled beyond capacity")
 	}
 }
+
+func TestReserveReportsWaitUntilNextToken(t *testing.T) {
+	now := time.Date(2026, time.September, 25, 12, 0, 0, 0, time.UTC)
+	m := NewMemory(Config{Capacity: 1, RefillRate: time.Minute, TTL: time.Minute})
+	defer m.Close()
+	m.now = func() time.Time { return now }
+
+	if ok, wait := m.Reserve("a"); !ok || wait != 0 {
+		t.Fatalf("first reserve = (%v, %s), want (true, 0)", ok, wait)
+	}
+	now = now.Add(20 * time.Second)
+	if ok, wait := m.Reserve("a"); ok || wait != 40*time.Second {
+		t.Fatalf("reserve during refill = (%v, %s), want (false, 40s)", ok, wait)
+	}
+	now = now.Add(40 * time.Second)
+	if ok, wait := m.Reserve("a"); !ok || wait != 0 {
+		t.Fatalf("reserve after refill = (%v, %s), want (true, 0)", ok, wait)
+	}
+}
