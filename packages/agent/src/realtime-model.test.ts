@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { initializeLogger } from '../node_modules/@livekit/agents/dist/log.js'
-import { createRealtimeModel } from './realtime-model.js'
+import { createRealtimeModel, createRealtimeSession } from './realtime-model.js'
 import type { AgentSessionConfig } from './session-config.js'
 import type { WorkerConfig } from './config.js'
 
@@ -156,6 +156,26 @@ describe('createRealtimeModel', () => {
         expect(options['thinkingConfig']).toBeUndefined()
         expect(options['language']).toBeUndefined()
         expect(options['toolBehavior']).toBe('BLOCKING')
+        expect(handle.pinsInputLanguage).toBe(false)
+        // Silence prompts and the greeting rely on generateReply; the LiveKit plugin only
+        // turns it off for model ids containing "3.1".
+        expect(handle.canGenerateReply).toBe(true)
+    })
+
+    test('pins the input language where the model accepts a language code', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const gemini31 = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.1-flash-live-preview',
+        }, baseWorker)
+        const openai = createRealtimeModel(baseConfig, baseWorker)
+
+        expect(gemini31.pinsInputLanguage).toBe(true)
+        expect(gemini31.canGenerateReply).toBe(false)
+        expect(openai.pinsInputLanguage).toBe(true)
     })
 
     test('uses a low thinking level and async tools for gemini-3.8-live-extended-thinking', () => {
@@ -350,5 +370,19 @@ describe('createRealtimeModel', () => {
 
         expect(options['realtimeInputConfig']).toBeUndefined()
         expect(options['contextWindowCompression']).toBeUndefined()
+    })
+})
+
+describe('createRealtimeSession instructions', () => {
+    test('adds the document lookup guidance only when the session can look documents up', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const config = { ...baseConfig, provider: 'gemini' as const, realtimeModel: 'gemini-3.8-live' }
+
+        const withLookup = createRealtimeSession({ ...config, kbLookupEnabled: true }, baseWorker)
+        const withoutLookup = createRealtimeSession(config, baseWorker)
+
+        expect(withLookup.instructions).toContain('## Your documents')
+        expect(withoutLookup.instructions).not.toContain('## Your documents')
     })
 })

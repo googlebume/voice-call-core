@@ -30,6 +30,7 @@ import { LatencyTracker } from './latency.js'
 import { log } from './logger.js'
 import { ManagerSilenceWatch } from './manager-silence.js'
 import { ManagerSilenceRunner } from './manager-silence-runtime.js'
+import { restoreManagerScript } from './manager-script.js'
 import { createNudgeDeliverer, Nudger, pacingPhaseToNudge } from './nudge.js'
 import { PacingTracker } from './pacing.js'
 import {
@@ -592,17 +593,20 @@ export default defineAgent({
 
         session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (event) => {
             clearFarewellTimer()
+            const transcript = realtime.pinsInputLanguage
+                ? event.transcript
+                : restoreManagerScript(event.transcript, sessionConfig.locale)
             // Only words count as the manager breaking the silence: a VAD blip or an empty
             // transcript must not reset the silence prompts, or the call never hangs up.
-            if (event.transcript.trim() !== '') {
+            if (transcript.trim() !== '') {
                 cancelSilencePrompt()
                 latency.onManagerTranscript()
                 silence.onManagerActivity()
             }
-            tracker.onManagerText(event.transcript, event.isFinal)
+            tracker.onManagerText(transcript, event.isFinal)
             if (event.isFinal) {
                 realtimeHealth.onHealthy()
-                const signal = detectManagerEndSignal(event.transcript, sessionConfig.locale)
+                const signal = detectManagerEndSignal(transcript, sessionConfig.locale)
                 if (signal !== null) {
                     requestClosingReply(signal)
                 } else {

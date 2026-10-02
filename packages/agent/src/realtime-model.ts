@@ -20,6 +20,9 @@ export interface RealtimeModelHandle {
     provider: RealtimeProvider
     model: string
     canGenerateReply: boolean
+    /** Whether the input transcription is held to the session language. gemini-3.8-live takes
+     * no language code, so its transcript of short replies can come back romanized. */
+    pinsInputLanguage: boolean
     sendRealtimeText: (text: string) => boolean
 }
 
@@ -38,7 +41,9 @@ export function createRealtimeSession(
         sessionConfig.overtimeAfterSeconds <= 0
             ? buildTimingGuidance(sessionConfig.durationLimitSeconds ?? 0)
             : ''
-    const baseInstructions = buildAgentInstructions(sessionConfig.systemPrompt)
+    const baseInstructions = buildAgentInstructions(sessionConfig.systemPrompt, {
+        documentLookup: sessionConfig.kbLookupEnabled,
+    })
     const instructions =
         timingGuidance === '' ? baseInstructions : `${baseInstructions}\n\n${timingGuidance}`
     const realtime = createRealtimeModel(
@@ -151,6 +156,7 @@ export function createRealtimeModel(
             provider: 'gemini',
             model: cfg.realtimeModel,
             canGenerateReply: llm.capabilities.midSessionChatCtxUpdate === true,
+            pinsInputLanguage: capabilities.acceptsLanguageCode,
             sendRealtimeText: (text: string): boolean => llm.sendRealtimeText(text),
         }
     }
@@ -178,5 +184,5 @@ export function createRealtimeModel(
             prefix_padding_ms: cfg.vadPrefixPaddingMs,
             silence_duration_ms: cfg.vadSilenceMs,
         },
-    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, sendRealtimeText: (): boolean => false }
+    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, pinsInputLanguage: true, sendRealtimeText: (): boolean => false }
 }

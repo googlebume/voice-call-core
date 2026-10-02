@@ -68,4 +68,13 @@ describe('patched @livekit/agents-plugin-google', () => {
         expect(isNewGeneration).toContain('serverContent.inputTranscription != null);')
         expect(isNewGeneration.slice(0, 600)).not.toContain('serverContent.turnComplete != null')
     })
+
+    test('thinking tokens are reported as output text so their cost is counted', () => {
+        const source = geminiRealtimeSource()
+
+        expect(source).toMatch(
+            /outputTokenDetails: this\.withThoughtTokens\(\n\s*this\.tokenDetailsMap\(usage\.responseTokensDetails\),\n\s*usage\.thoughtsTokenCount/,
+        )
+        expect(source).toContain('textTokens: details.textTokens + (thoughtsTokenCount || 0)')
+    })
 })
