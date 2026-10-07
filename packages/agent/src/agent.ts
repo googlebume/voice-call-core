@@ -16,6 +16,7 @@ import {
     managerEndInstruction,
     type ManagerEndSignal,
 } from './call-ending.js'
+import { startCallOrEnd } from './call-start.js'
 import { createEndCallTool } from './end-call-tool.js'
 import type { EndCallOutcome } from './end-marker.js'
 import { looksLikeFarewell } from './farewell.js'
@@ -38,7 +39,7 @@ import {
     interruptSpeechCreatedWhilePaused,
     mustSilenceWhilePaused,
 } from './pause-guard.js'
-import { MANAGER_RELOAD_INPUT_OPTIONS } from './presence.js'
+import { MANAGER_RELOAD_INPUT_OPTIONS, type ManagerPresence } from './presence.js'
 import { Publisher } from './publisher.js'
 import { createRealtimeSession, supportsContextOnlyInstructions } from './realtime-model.js'
 import { DEFAULT_REALTIME_HEALTH, RealtimeHealth } from './realtime-health.js'
@@ -905,133 +906,163 @@ export default defineAgent({
                 })
         })
 
-        await session.start({
-            agent,
-            room: ctx.room,
-            // A page reload leaves the room and re-joins under the same identity. The runtime's
-            // default reads that leave as the end of the call and closes the session, which turned
-            // every refresh into a dead call; the absence window below decides that instead.
-            inputOptions: {
-                ...MANAGER_RELOAD_INPUT_OPTIONS,
-            },
-        })
-        await ctx.connect()
-        control.attach()
-
-        const realtimeRecoveryTimer = setInterval(() => {
-            const decision = realtimeHealth.checkRecovery()
-            if (decision !== null && decision.kind === 'fatal') {
-                endOnUnrecoverableError(decision.reason)
-                return
+        let realtimeRecoveryTimer: ReturnType<typeof setInterval> | null = null
+        let presence!: ManagerPresence
+        let presenceAttached = false
+        const clearRealtimeRecoveryTimer = (): void => {
+            if (realtimeRecoveryTimer !== null) {
+                clearInterval(realtimeRecoveryTimer)
+                realtimeRecoveryTimer = null
             }
-            const watchdogDecision = responseWatchdog.check()
-            if (watchdogDecision.kind === 'nudge') {
-                nudgeSilentModel()
-            } else if (watchdogDecision.kind === 'fatal') {
-                endOnUnrecoverableError('recovery_timeout')
-            }
-        }, REALTIME_RECOVERY_CHECK_INTERVAL_MS)
-
-        const presence = attachManagerPresence({
-            room: ctx.room,
-            sessionId,
-            absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
-            onAbsent: () => {
-                // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
-                // дедлайну - учень має шанс повернутись і договорити.
-                control.detachSession()
-            },
-        })
-        const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
-        control.setPacingTimer(pacingTimer)
-        const endIfClosedByOrchestrator = createOrchestratorDeadlineProbe({
-            config,
-            sessionId,
-            isPastEndBy: (elapsedSeconds) => closing.isPastEndBy(elapsedSeconds),
-            isHangupCommitted: () => hangupCommitted,
-            commitHangup: () => {
-                hangupCommitted = true
-            },
-            clearManagerEndTimer,
-            endAfterFarewell: () => endAfterFarewell('timeout', 'timeout'),
-        })
-        const closingTimer = setInterval(() => {
-            void silenceRunner.tick()
-            if (callClock.isPaused()) {
-                return
-            }
-            const elapsedSeconds = callClock.elapsedSeconds()
-            endIfClosedByOrchestrator(elapsedSeconds)
-            const action = closing.check(elapsedSeconds)
-            const spokenOnlyClosing = !supportsContextOnlyInstructions(realtime.provider) && realtime.canGenerateReply
-            if (spokenOnlyClosing) {
-                if (!finalClosingPushDone && pendingClosingAttempt === null && closing.isPastEndBy(elapsedSeconds)) {
-                    pendingClosingAttempt = FINAL_WRAP_UP_ATTEMPT
-                }
-            } else if (action.kind === 'wrap_up') {
-                pendingClosingAttempt = action.attempt
-            }
-            if (pendingClosingAttempt !== null && pushClosing(pendingClosingAttempt)) {
-                pendingClosingAttempt = null
-                if (spokenOnlyClosing) {
-                    finalClosingPushDone = true
-                }
-            }
-        }, CLOSING_CHECK_INTERVAL_MS)
-        control.setClosingTimer(closingTimer)
-
-        // Zero of the transcript clock: only after the orchestrator has received
-        // "started" and kicked off egress. Rebasing later by the first spoken turn
-        // confused dead air before anyone talks with recording lead-in and made every
-        // timecode land ~1s ahead of the audio in the player.
-        await reportSessionStarted(config, sessionId, publisher)
-
-        // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
-        // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.
-        if (sessionConfig.isResume) {
-            reportManagerReturned(config, sessionId)
         }
 
-        if (sessionConfig.isResume) {
-            // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер
-            // підписався на трек, іде в порожнечу - людина бачить екран дзвінка, де клієнт
-            // мовчить, хоча агент "уже сказав".
-            startResumeGreeting({
-                sessionId,
-                waitForListener: waitForGreetingListener,
-                greet: deliverResumeReaction,
-            })
-        }
-
-        if (sessionConfig.greetingMode === 'agent_first' && !sessionConfig.isResume) {
-            startAgentFirstGreeting({
-                session,
-                sessionId,
-                provider: realtime.provider,
-                promptSpeech,
-                waitForListener: waitForGreetingListener,
-                hasManagerSpoken: () => managerHasSpoken,
-            })
-        }
-
-        registerShutdownRuntime({
-            ctx,
-            config,
+        await startCallOrEnd({
             sessionId,
-            disposeGreeting: greetingListener.dispose,
+            endWithError: () => {
+                control.endSession('error')
+            },
             stopResources: () => {
                 silence.disarm()
                 clearFarewellTimer()
                 clearManagerEndTimer()
-                clearInterval(realtimeRecoveryTimer)
-                presence.stop()
+                clearRealtimeRecoveryTimer()
+                if (presenceAttached) {
+                    presence.stop()
+                }
                 control.clearDurationTimer()
+                greetingListener.dispose()
             },
-            isEnded: () => lifecycle.ended,
-            isDetached: () => lifecycle.isDetached,
-            markEnded: lifecycle.markEnded,
-            publishEnded: (reason) => publisher.ended(reason),
-            reportUsage: reportUsageIfAny,
+            start: async () => {
+                await session.start({
+                    agent,
+                    room: ctx.room,
+                    // A page reload leaves the room and re-joins under the same identity. The runtime's
+                    // default reads that leave as the end of the call and closes the session, which turned
+                    // every refresh into a dead call; the absence window below decides that instead.
+                    inputOptions: {
+                        ...MANAGER_RELOAD_INPUT_OPTIONS,
+                    },
+                })
+                await ctx.connect()
+                control.attach()
+
+                realtimeRecoveryTimer = setInterval(() => {
+                    const decision = realtimeHealth.checkRecovery()
+                    if (decision !== null && decision.kind === 'fatal') {
+                        endOnUnrecoverableError(decision.reason)
+                        return
+                    }
+                    const watchdogDecision = responseWatchdog.check()
+                    if (watchdogDecision.kind === 'nudge') {
+                        nudgeSilentModel()
+                    } else if (watchdogDecision.kind === 'fatal') {
+                        endOnUnrecoverableError('recovery_timeout')
+                    }
+                }, REALTIME_RECOVERY_CHECK_INTERVAL_MS)
+
+                presence = attachManagerPresence({
+                    room: ctx.room,
+                    sessionId,
+                    absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
+                    onAbsent: () => {
+                        // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
+                        // дедлайну - учень має шанс повернутись і договорити.
+                        control.detachSession()
+                    },
+                })
+                presenceAttached = true
+                const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
+                control.setPacingTimer(pacingTimer)
+                const endIfClosedByOrchestrator = createOrchestratorDeadlineProbe({
+                    config,
+                    sessionId,
+                    isPastEndBy: (elapsedSeconds) => closing.isPastEndBy(elapsedSeconds),
+                    isHangupCommitted: () => hangupCommitted,
+                    commitHangup: () => {
+                        hangupCommitted = true
+                    },
+                    clearManagerEndTimer,
+                    endAfterFarewell: () => endAfterFarewell('timeout', 'timeout'),
+                })
+                const closingTimer = setInterval(() => {
+                    void silenceRunner.tick()
+                    if (callClock.isPaused()) {
+                        return
+                    }
+                    const elapsedSeconds = callClock.elapsedSeconds()
+                    endIfClosedByOrchestrator(elapsedSeconds)
+                    const action = closing.check(elapsedSeconds)
+                    const spokenOnlyClosing = !supportsContextOnlyInstructions(realtime.provider) && realtime.canGenerateReply
+                    if (spokenOnlyClosing) {
+                        if (!finalClosingPushDone && pendingClosingAttempt === null && closing.isPastEndBy(elapsedSeconds)) {
+                            pendingClosingAttempt = FINAL_WRAP_UP_ATTEMPT
+                        }
+                    } else if (action.kind === 'wrap_up') {
+                        pendingClosingAttempt = action.attempt
+                    }
+                    if (pendingClosingAttempt !== null && pushClosing(pendingClosingAttempt)) {
+                        pendingClosingAttempt = null
+                        if (spokenOnlyClosing) {
+                            finalClosingPushDone = true
+                        }
+                    }
+                }, CLOSING_CHECK_INTERVAL_MS)
+                control.setClosingTimer(closingTimer)
+
+                // Zero of the transcript clock: only after the orchestrator has received
+                // "started" and kicked off egress. Rebasing later by the first spoken turn
+                // confused dead air before anyone talks with recording lead-in and made every
+                // timecode land ~1s ahead of the audio in the player.
+                await reportSessionStarted(config, sessionId, publisher)
+
+                // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
+                // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.
+                if (sessionConfig.isResume) {
+                    reportManagerReturned(config, sessionId)
+                }
+
+                if (sessionConfig.isResume) {
+                    // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер
+                    // підписався на трек, іде в порожнечу - людина бачить екран дзвінка, де клієнт
+                    // мовчить, хоча агент "уже сказав".
+                    startResumeGreeting({
+                        sessionId,
+                        waitForListener: waitForGreetingListener,
+                        greet: deliverResumeReaction,
+                    })
+                }
+
+                if (sessionConfig.greetingMode === 'agent_first' && !sessionConfig.isResume) {
+                    startAgentFirstGreeting({
+                        session,
+                        sessionId,
+                        provider: realtime.provider,
+                        promptSpeech,
+                        waitForListener: waitForGreetingListener,
+                        hasManagerSpoken: () => managerHasSpoken,
+                    })
+                }
+
+                registerShutdownRuntime({
+                    ctx,
+                    config,
+                    sessionId,
+                    disposeGreeting: greetingListener.dispose,
+                    stopResources: () => {
+                        silence.disarm()
+                        clearFarewellTimer()
+                        clearManagerEndTimer()
+                        clearRealtimeRecoveryTimer()
+                        presence.stop()
+                        control.clearDurationTimer()
+                    },
+                    isEnded: () => lifecycle.ended,
+                    isDetached: () => lifecycle.isDetached,
+                    markEnded: lifecycle.markEnded,
+                    publishEnded: (reason) => publisher.ended(reason),
+                    reportUsage: reportUsageIfAny,
+                })
+            },
         })
     },
 })

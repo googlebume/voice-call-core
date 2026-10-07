@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -113,4 +114,82 @@ func TestReserveReportsWaitUntilNextToken(t *testing.T) {
 	if ok, wait := m.Reserve("a"); !ok || wait != 0 {
 		t.Fatalf("reserve after refill = (%v, %s), want (true, 0)", ok, wait)
 	}
+}
+
+func TestMaxKeysBoundsBuckets(t *testing.T) {
+	now := time.Date(2026, time.October, 7, 12, 0, 0, 0, time.UTC)
+	m := NewMemory(Config{Capacity: 1, RefillRate: time.Hour, TTL: time.Hour, MaxKeys: 100})
+	defer m.Close()
+	m.now = func() time.Time { return now }
+
+	for i := range 10_000 {
+		now = now.Add(time.Millisecond)
+		if !m.Allow("ip:" + strconv.Itoa(i)) {
+			t.Fatalf("new key %d denied", i)
+		}
+		if got := bucketCount(m); got > 100 {
+			t.Fatalf("buckets = %d after %d keys, want <= 100", got, i+1)
+		}
+	}
+}
+
+func TestMaxKeysEvictsOldestFirst(t *testing.T) {
+	now := time.Date(2026, time.October, 7, 12, 0, 0, 0, time.UTC)
+	m := NewMemory(Config{Capacity: 1, RefillRate: time.Hour, TTL: time.Hour, MaxKeys: 10})
+	defer m.Close()
+	m.now = func() time.Time { return now }
+
+	for i := range 10 {
+		now = now.Add(time.Second)
+		m.Allow("k" + strconv.Itoa(i))
+	}
+	now = now.Add(time.Second)
+	m.Allow("k0")
+	now = now.Add(time.Second)
+	m.Allow("fresh")
+
+	if got := bucketCount(m); got != 10 {
+		t.Fatalf("buckets = %d, want 10", got)
+	}
+	if m.Allow("k0") {
+		t.Fatal("recently used key k0 was evicted")
+	}
+	if !m.Allow("k1") {
+		t.Fatal("oldest key k1 was not evicted")
+	}
+}
+
+func TestMaxKeysPrunesExpiredBeforeEvicting(t *testing.T) {
+	now := time.Date(2026, time.October, 7, 12, 0, 0, 0, time.UTC)
+	m := NewMemory(Config{Capacity: 1, RefillRate: time.Hour, TTL: time.Minute, MaxKeys: 4})
+	defer m.Close()
+	m.now = func() time.Time { return now }
+
+	m.Allow("old1")
+	m.Allow("old2")
+	now = now.Add(2 * time.Minute)
+	m.Allow("live1")
+	m.Allow("live2")
+	m.Allow("live3")
+
+	if got := bucketCount(m); got != 3 {
+		t.Fatalf("buckets = %d, want 3", got)
+	}
+	if m.Allow("live1") {
+		t.Fatal("live key evicted while expired keys existed")
+	}
+}
+
+func TestMaxKeysDefault(t *testing.T) {
+	m := NewMemory(Config{})
+	defer m.Close()
+	if m.cfg.MaxKeys != 100_000 {
+		t.Fatalf("MaxKeys = %d, want 100000", m.cfg.MaxKeys)
+	}
+}
+
+func bucketCount(m *Memory) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.data)
 }

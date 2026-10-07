@@ -15,6 +15,7 @@ export interface WorkerConfig {
     httpPort: number
     idleProcesses: number
     loadThreshold: number
+    maxConcurrentJobs: number | null
     requestTimeoutMs: number
     kbLookupTimeoutMs: number
     managerSilenceMs: number
@@ -41,6 +42,19 @@ function readNumber(name: string, fallback: number, missing: string[]): number {
         return fallback
     }
     return parsed
+}
+
+function readMaxConcurrentJobs(name: string, missing: string[]): number | null {
+    const raw = process.env[name]?.trim() ?? ''
+    if (raw === '') {
+        return null
+    }
+    const parsed = Number(raw)
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(parsed)) {
+        missing.push(`${name} (must be empty, 0 or an integer >= 1)`)
+        return null
+    }
+    return parsed === 0 ? null : parsed
 }
 
 function readSensitivity(name: string, fallback: 'high' | 'low'): 'high' | 'low' {
@@ -78,6 +92,7 @@ export function loadConfig(): WorkerConfig {
     const httpPort = readNumber('AGENT_WORKER_HTTP_PORT', 6026, missing)
     const idleProcesses = readNumber('AGENT_WORKER_IDLE_PROCESSES', 1, missing)
     const loadThreshold = readNumber('AGENT_WORKER_LOAD_THRESHOLD', 0.75, missing)
+    const maxConcurrentJobs = readMaxConcurrentJobs('AGENT_MAX_CONCURRENT_JOBS', missing)
     const requestTimeoutMs = readNumber('AGENT_WORKER_REQUEST_TIMEOUT_MS', 10_000, missing)
     const kbLookupTimeoutMs = readNumber('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS', 1200, missing)
     const managerSilenceMs = readNumber('AGENT_WORKER_MANAGER_SILENCE_MS', 7000, missing)
@@ -152,6 +167,7 @@ export function loadConfig(): WorkerConfig {
         httpPort,
         idleProcesses,
         loadThreshold,
+        maxConcurrentJobs,
         requestTimeoutMs,
         kbLookupTimeoutMs,
         managerSilenceMs,

@@ -1,9 +1,14 @@
 package ratelimit
 
 import (
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/todo/sales-trainer/libs/safego"
 )
+
+const defaultMaxKeys = 100_000
 
 type Limiter interface {
 	Allow(key string) bool
@@ -14,6 +19,7 @@ type Config struct {
 	Capacity   int
 	RefillRate time.Duration
 	TTL        time.Duration
+	MaxKeys    int
 }
 
 type bucket struct {
@@ -40,6 +46,9 @@ func NewMemory(cfg Config) *Memory {
 	if cfg.TTL <= 0 {
 		cfg.TTL = 5 * cfg.RefillRate
 	}
+	if cfg.MaxKeys <= 0 {
+		cfg.MaxKeys = defaultMaxKeys
+	}
 	m := &Memory{
 		cfg:  cfg,
 		data: make(map[string]*bucket),
@@ -52,7 +61,7 @@ func NewMemory(cfg Config) *Memory {
 		for {
 			select {
 			case <-ticker.C:
-				m.cleanup()
+				safego.Run(nil, "ratelimit cleanup", m.cleanup)
 			case <-m.done:
 				return
 			}
@@ -85,6 +94,9 @@ func (m *Memory) take(key string, n int) (bool, time.Duration) {
 	defer m.mu.Unlock()
 	b, ok := m.data[key]
 	if !ok {
+		if len(m.data) >= m.cfg.MaxKeys {
+			m.shrinkLocked(now)
+		}
 		b = &bucket{tokens: m.cfg.Capacity, lastRefill: now}
 		m.data[key] = b
 	}
@@ -124,5 +136,31 @@ func (m *Memory) cleanup() {
 		if now.After(b.expiresAt) {
 			delete(m.data, key)
 		}
+	}
+}
+
+func (m *Memory) shrinkLocked(now time.Time) {
+	for key, b := range m.data {
+		if now.After(b.expiresAt) {
+			delete(m.data, key)
+		}
+	}
+	if len(m.data) < m.cfg.MaxKeys {
+		return
+	}
+	type entry struct {
+		key       string
+		expiresAt time.Time
+	}
+	entries := make([]entry, 0, len(m.data))
+	for key, b := range m.data {
+		entries = append(entries, entry{key: key, expiresAt: b.expiresAt})
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		return a.expiresAt.Compare(b.expiresAt)
+	})
+	target := m.cfg.MaxKeys * 9 / 10
+	for _, e := range entries[:len(entries)-target] {
+		delete(m.data, e.key)
 	}
 }
