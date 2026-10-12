@@ -398,11 +398,27 @@ export async function probeSessionOpen(cfg: WorkerConfig, sessionId: string): Pr
     }
 }
 
-export async function reportEvent(
+// 'timed_out': the request was aborted after the timeout, so the orchestrator may still have
+// applied it. Only idempotent events (turns) retry it; `started` and `manager_left` do not,
+// because a late first attempt plus a retry would start a second egress or re-mark away.
+export type EventDelivery = 'delivered' | 'retryable' | 'timed_out' | 'rejected'
+
+export interface EventRetryOptions {
+    backoffMs: readonly number[]
+    retryOnTimeout?: boolean
+    shouldContinue?: () => boolean
+    sleep?: (ms: number) => Promise<void>
+}
+
+function isRetryableStatus(status: number): boolean {
+    return status === 429 || status >= 500
+}
+
+export async function sendEvent(
     cfg: WorkerConfig,
     sessionId: string,
     event: AgentEvent,
-): Promise<void> {
+): Promise<EventDelivery> {
     const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/events`
     try {
         const response = await fetch(url, {
@@ -421,14 +437,77 @@ export async function reportEvent(
                 event: event.event,
                 status: response.status,
             })
+            return isRetryableStatus(response.status) ? 'retryable' : 'rejected'
         }
+        return 'delivered'
     } catch (err) {
         log.warn('reportEvent error', {
             session_id: sessionId,
             event: event.event,
             error: err instanceof Error ? err.message : String(err),
         })
+        return isTimeout(err) ? 'timed_out' : 'retryable'
     }
+}
+
+function isTimeout(err: unknown): boolean {
+    return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+}
+
+function shouldRetry(delivery: EventDelivery, options: EventRetryOptions): boolean {
+    return delivery === 'retryable' || (delivery === 'timed_out' && options.retryOnTimeout === true)
+}
+
+export async function reportEvent(
+    cfg: WorkerConfig,
+    sessionId: string,
+    event: AgentEvent,
+): Promise<void> {
+    await sendEvent(cfg, sessionId, event)
+}
+
+export async function retryEvent(
+    cfg: WorkerConfig,
+    sessionId: string,
+    event: AgentEvent,
+    options: EventRetryOptions,
+): Promise<EventDelivery> {
+    const wait = options.sleep ?? sleep
+    const keepGoing = options.shouldContinue ?? (() => true)
+    let delivery: EventDelivery = 'retryable'
+    for (const [attempt, delay] of options.backoffMs.entries()) {
+        if (!keepGoing()) {
+            return delivery
+        }
+        log.warn('agent event not delivered, retrying', {
+            session_id: sessionId,
+            event: event.event,
+            attempt: attempt + 1,
+            backoff_ms: delay,
+        })
+        await wait(delay)
+        if (!keepGoing()) {
+            return delivery
+        }
+        delivery = await sendEvent(cfg, sessionId, event)
+        if (!shouldRetry(delivery, options)) {
+            return delivery
+        }
+    }
+    return delivery
+}
+
+export async function reportEventWithRetry(
+    cfg: WorkerConfig,
+    sessionId: string,
+    event: AgentEvent,
+    options: EventRetryOptions,
+): Promise<EventDelivery> {
+    const delivery = await sendEvent(cfg, sessionId, event)
+    if (!shouldRetry(delivery, options)) {
+        return delivery
+    }
+    return retryEvent(cfg, sessionId, event, options)
 }
 
 interface KbLookupResponseBody {

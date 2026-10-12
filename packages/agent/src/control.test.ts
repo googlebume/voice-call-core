@@ -19,7 +19,12 @@ interface Recorded {
     shutdowns: string[]
 }
 
-function buildHandler(): { control: ControlHandler; recorded: Recorded; endedCalls: number } {
+interface HandlerOptions {
+    respond?: (event: string, attempt: number) => Response
+    waitForReports?: () => Promise<void>
+}
+
+function buildHandler(options: HandlerOptions = {}): { control: ControlHandler; recorded: Recorded; endedCalls: number } {
     const recorded: Recorded = { events: [], published: [], shutdowns: [] }
     let endedCalls = 0
 
@@ -28,6 +33,10 @@ function buildHandler(): { control: ControlHandler; recorded: Recorded; endedCal
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as { event: string }) : null
         if (body !== null) {
             recorded.events.push(body.event)
+            const attempt = recorded.events.filter((event) => event === body.event).length
+            if (options.respond !== undefined) {
+                return options.respond(body.event, attempt)
+            }
         }
         return new Response('{}', { status: 200 })
     }) as typeof globalThis.fetch
@@ -44,7 +53,10 @@ function buildHandler(): { control: ControlHandler; recorded: Recorded; endedCal
             },
             state: () => undefined,
         } as never,
-        tracker: { setPaused: () => undefined } as never,
+        tracker: {
+            setPaused: () => undefined,
+            waitForReports: options.waitForReports ?? (() => Promise.resolve()),
+        } as never,
         config: workerConfig,
         sessionId: 'session-1',
         ctx: {
@@ -56,6 +68,7 @@ function buildHandler(): { control: ControlHandler; recorded: Recorded; endedCal
             endedCalls += 1
         },
         onDetached: () => undefined,
+        managerLeftRetry: { backoffMs: [1, 1, 1] },
     })
 
     return {
@@ -123,6 +136,114 @@ describe('ControlHandler.endSession', () => {
 
         expect(handler.recorded.published).toEqual(['user_hangup'])
         expect(handler.recorded.events).toEqual(['ended'])
+        expect(handler.endedCalls).toBe(1)
+    })
+})
+
+describe('ControlHandler delivery of the last reports', () => {
+    test('retries manager_left after an outage and only then leaves the job', async () => {
+        const handler = buildHandler({
+            respond: (event, attempt) =>
+                event === 'manager_left' && attempt === 1
+                    ? new Response('{}', { status: 503 })
+                    : new Response('{}', { status: 200 }),
+        })
+
+        handler.control.detachSession()
+        await flush()
+
+        expect(handler.recorded.events).toEqual(['manager_left', 'manager_left'])
+        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.published).toEqual([])
+    })
+
+    test('retries manager_left on rate limiting and network errors, at most three times', async () => {
+        const handler = buildHandler({
+            respond: (_event, attempt) => {
+                if (attempt === 1) {
+                    return new Response('{}', { status: 429 })
+                }
+                throw new TypeError('fetch failed')
+            },
+        })
+
+        handler.control.detachSession()
+        await flush()
+
+        expect(handler.recorded.events).toEqual(['manager_left', 'manager_left', 'manager_left', 'manager_left'])
+        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+    })
+
+    test('does not retry manager_left the orchestrator rejected', async () => {
+        const handler = buildHandler({ respond: () => new Response('{}', { status: 400 }) })
+
+        handler.control.detachSession()
+        await flush()
+
+        expect(handler.recorded.events).toEqual(['manager_left'])
+        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+    })
+
+    test('sends manager_left only after the turns in flight', async () => {
+        let releaseTurns: () => void = () => undefined
+        const turns = new Promise<void>((resolve) => {
+            releaseTurns = resolve
+        })
+        const handler = buildHandler({ waitForReports: () => turns })
+
+        handler.control.detachSession()
+        await flush()
+        expect(handler.recorded.events).toEqual([])
+
+        releaseTurns()
+        await flush()
+        expect(handler.recorded.events).toEqual(['manager_left'])
+        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+    })
+
+    test('sends ended only after the turns in flight', async () => {
+        let releaseTurns: () => void = () => undefined
+        const turns = new Promise<void>((resolve) => {
+            releaseTurns = resolve
+        })
+        const handler = buildHandler({ waitForReports: () => turns })
+
+        handler.control.endSession('error')
+        await flush()
+        expect(handler.recorded.published).toEqual(['error'])
+        expect(handler.recorded.events).toEqual([])
+        expect(handler.recorded.shutdowns).toEqual([])
+
+        releaseTurns()
+        await flush()
+        expect(handler.recorded.events).toEqual(['ended'])
+        expect(handler.recorded.shutdowns).toEqual(['error'])
+    })
+
+    test('does not retry ended', async () => {
+        const handler = buildHandler({ respond: () => new Response('{}', { status: 503 }) })
+
+        handler.control.endSession('user_hangup')
+        await flush()
+
+        expect(handler.recorded.events).toEqual(['ended'])
+        expect(handler.recorded.shutdowns).toEqual(['user_hangup'])
+    })
+})
+
+describe('ControlHandler after an unrecoverable realtime error', () => {
+    test('the error end is the only end the browser and the orchestrator see', async () => {
+        const handler = buildHandler()
+
+        handler.control.endSession('error')
+        await flush()
+        handler.control.endSession('agent_hangup', 'refusal')
+        handler.control.detachSession()
+        await flush()
+
+        expect(handler.recorded.published).toEqual(['error'])
+        expect(handler.recorded.events).toEqual(['ended'])
+        expect(handler.recorded.shutdowns).toEqual(['error'])
         expect(handler.endedCalls).toBe(1)
     })
 })

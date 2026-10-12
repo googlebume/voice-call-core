@@ -51,8 +51,8 @@ import { RepetitionGuard } from './repetition.js'
 import { buildResumeChatContext } from './resume-context.js'
 import { createPromptSpeechController, type PromptedSpeech } from './speech-prompt.js'
 import { createResumeReaction } from './resume-reaction.js'
-import { reportEvent } from './session-config.js'
 import { TurnTracker } from './turn-tracker.js'
+import { createUnrecoverableEnd, type UnrecoverableReason } from './unrecoverable-end.js'
 import { JobLifecycle, mapAgentState, startJobOrStop } from './job-runtime.js'
 import { attachManagerPresence } from './presence-runtime.js'
 import { loadSessionConfigOrStop } from './session-bootstrap.js'
@@ -191,7 +191,6 @@ export default defineAgent({
         })
         let managerReplyAwaited = false
         let silentNudgeReply: PromptedSpeech | null = null
-        let unrecoverableErrorHandled = false
         let managerEndTimer: ReturnType<typeof setTimeout> | null = null
         let managerEndFallbackTimer: ReturnType<typeof setTimeout> | null = null
         let managerEndNudgeReply: PromptedSpeech | null = null
@@ -362,7 +361,7 @@ export default defineAgent({
             hangupCommitted ||
             lifecycle.ended ||
             lifecycle.isDetached ||
-            unrecoverableErrorHandled ||
+            unrecoverableEnd.handled ||
             !modelIsIdle() ||
             managerSpeaking ||
             managerReplyAwaited ||
@@ -792,41 +791,22 @@ export default defineAgent({
         // still playing - the nudge above may have landed a real reply just before the deadline.
         // Wait for the client to actually go quiet first, same as every other hangup path; the
         // cap keeps a stuck "speaking" state from holding a genuinely dead session open forever.
-        const endOnUnrecoverableError = (reason: 'error_budget_exhausted' | 'recovery_timeout'): void => {
-            if (hangupCommitted || unrecoverableErrorHandled) {
-                return
-            }
-            unrecoverableErrorHandled = true
-            log.error('realtime session unrecoverable', { session_id: sessionId, reason })
-            void endWhenSilent({
-                isSpeaking: () => clientSpeaking,
-                end: () => {
-                    publisher.ended('error')
-                    lifecycle.markEnded('error')
-                    void reportUsageIfAny()
-                        .catch((err: unknown) => {
-                            log.warn('error usage report failed', {
-                                session_id: sessionId,
-                                error: err instanceof Error ? err.message : String(err),
-                            })
-                        })
-                        .then(() =>
-                            reportEvent(config, sessionId, {
-                                event: 'ended',
-                                occurred_at: new Date().toISOString(),
-                                end_reason: 'error',
-                            }),
-                        )
-                },
-                sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-                pollMs: HANGUP_SILENCE_POLL_MS,
-                maxWaitMs: HANGUP_SILENCE_MAX_WAIT_MS,
-                onTimeout: () => {
-                    log.warn('client still speaking at the unrecoverable-error deadline, ending anyway', {
-                        session_id: sessionId,
-                    })
-                },
-            })
+        const unrecoverableEnd = createUnrecoverableEnd({
+            sessionId,
+            isHangupCommitted: () => hangupCommitted,
+            commitHangup: () => {
+                hangupCommitted = true
+            },
+            isClientSpeaking: () => clientSpeaking,
+            endSession: (reason) => {
+                control.endSession(reason)
+            },
+            sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            pollMs: HANGUP_SILENCE_POLL_MS,
+            maxWaitMs: HANGUP_SILENCE_MAX_WAIT_MS,
+        })
+        const endOnUnrecoverableError = (reason: UnrecoverableReason): void => {
+            void unrecoverableEnd.end(reason)
         }
 
         session.on(voice.AgentSessionEventTypes.Error, (event) => {
@@ -1013,7 +993,9 @@ export default defineAgent({
                 // "started" and kicked off egress. Rebasing later by the first spoken turn
                 // confused dead air before anyone talks with recording lead-in and made every
                 // timecode land ~1s ahead of the audio in the player.
-                await reportSessionStarted(config, sessionId, publisher)
+                await reportSessionStarted(config, sessionId, publisher, {
+                    shouldContinue: () => !lifecycle.ended && !lifecycle.isDetached && !callClock.isPaused(),
+                })
 
                 // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
                 // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.

@@ -5,7 +5,8 @@ import type { EndCallOutcome } from './end-marker.js'
 import { stripEndCallMarker } from './end-marker.js'
 import { log, truncateText } from './logger.js'
 import type { Publisher } from './publisher.js'
-import { reportEvent } from './session-config.js'
+import { TURN_REPORT_BACKOFF_MS } from './runtime-constants.js'
+import { reportEventWithRetry, type EventRetryOptions } from './session-config.js'
 
 interface UtteranceStart {
     atMs: number
@@ -40,6 +41,8 @@ export class TurnTracker {
     private readonly config: WorkerConfig
     private readonly sessionId: string
     private readonly onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void
+    private readonly reportRetry: EventRetryOptions
+    private readonly inFlightReports = new Set<Promise<void>>()
 
     constructor(
         publisher: Publisher,
@@ -47,12 +50,37 @@ export class TurnTracker {
         sessionId: string,
         onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void = () => 'committed',
         turnIndexBase = 0,
+        reportRetry: EventRetryOptions = { backoffMs: TURN_REPORT_BACKOFF_MS },
     ) {
         this.nextIndex = Math.max(0, turnIndexBase)
         this.publisher = publisher
         this.config = config
         this.sessionId = sessionId
         this.onAgentHangup = onAgentHangup
+        this.reportRetry = reportRetry
+    }
+
+    async waitForReports(timeoutMs: number): Promise<void> {
+        if (this.inFlightReports.size === 0) {
+            return
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const timedOut = new Promise<'timeout'>((resolve) => {
+            timer = setTimeout(() => {
+                resolve('timeout')
+            }, timeoutMs)
+        })
+        const outcome = await Promise.race([
+            Promise.allSettled(this.inFlightReports).then(() => 'done' as const),
+            timedOut,
+        ])
+        clearTimeout(timer)
+        if (outcome === 'timeout') {
+            log.warn('turn reports still in flight, moving on', {
+                session_id: this.sessionId,
+                pending: this.inFlightReports.size,
+            })
+        }
     }
 
     /**
@@ -246,21 +274,40 @@ export class TurnTracker {
             this.resumeReactionPending = false
         }
 
-        void reportEvent(this.config, this.sessionId, {
-            event: 'turn',
-            occurred_at: new Date().toISOString(),
-            turn: {
-                turn_index: turnIndex,
-                speaker,
-                text,
-                offset_ms: offsetMs,
-                is_resume_reaction: isResumeReaction,
+        const report = reportEventWithRetry(
+            this.config,
+            this.sessionId,
+            {
+                event: 'turn',
+                occurred_at: new Date().toISOString(),
+                turn: {
+                    turn_index: turnIndex,
+                    speaker,
+                    text,
+                    offset_ms: offsetMs,
+                    is_resume_reaction: isResumeReaction,
+                },
             },
-        }).catch((err: unknown) => {
-            log.warn('turn report failed', {
-                session_id: this.sessionId,
-                error: err instanceof Error ? err.message : String(err),
+            { ...this.reportRetry, retryOnTimeout: true },
+        )
+            .then((delivery) => {
+                if (delivery !== 'delivered') {
+                    log.warn('turn report failed', {
+                        session_id: this.sessionId,
+                        turn_index: turnIndex,
+                        delivery,
+                    })
+                }
             })
-        })
+            .catch((err: unknown) => {
+                log.warn('turn report failed', {
+                    session_id: this.sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
+            .finally(() => {
+                this.inFlightReports.delete(report)
+            })
+        this.inFlightReports.add(report)
     }
 }

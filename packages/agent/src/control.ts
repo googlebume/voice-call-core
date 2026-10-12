@@ -10,7 +10,8 @@ import {
 } from './contracts.js'
 import { log } from './logger.js'
 import type { Publisher } from './publisher.js'
-import { reportEvent } from './session-config.js'
+import { MANAGER_LEFT_REPORT_BACKOFF_MS, TURN_REPORT_FLUSH_TIMEOUT_MS } from './runtime-constants.js'
+import { reportEvent, reportEventWithRetry, type EventRetryOptions } from './session-config.js'
 import type { TurnTracker } from './turn-tracker.js'
 
 const decoder = new TextDecoder()
@@ -31,6 +32,7 @@ export interface ControlHandlerOptions {
      */
     onDetached: () => void
     onPauseChanged?: (paused: boolean) => void
+    managerLeftRetry?: EventRetryOptions
 }
 
 export class ControlHandler {
@@ -45,6 +47,7 @@ export class ControlHandler {
     private readonly onBeforeEnded: (() => Promise<void>) | null
     private readonly onDetached: () => void
     private readonly onPauseChanged: ((paused: boolean) => void) | null
+    private readonly managerLeftRetry: EventRetryOptions
     private attached = false
     private finished = false
     private pacingTimer: ReturnType<typeof setInterval> | null = null
@@ -62,6 +65,7 @@ export class ControlHandler {
         this.onBeforeEnded = options.onBeforeEnded ?? null
         this.onDetached = options.onDetached
         this.onPauseChanged = options.onPauseChanged ?? null
+        this.managerLeftRetry = options.managerLeftRetry ?? { backoffMs: MANAGER_LEFT_REPORT_BACKOFF_MS }
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -90,13 +94,15 @@ export class ControlHandler {
             endedEvent.outcome = outcome
         }
         const beforeEnded = this.onBeforeEnded ?? (() => Promise.resolve())
-        void beforeEnded()
-            .catch((err: unknown) => {
+        void Promise.all([
+            beforeEnded().catch((err: unknown) => {
                 log.warn('pre-ended hook failed', {
                     session_id: this.sessionId,
                     error: err instanceof Error ? err.message : String(err),
                 })
-            })
+            }),
+            this.tracker.waitForReports(TURN_REPORT_FLUSH_TIMEOUT_MS),
+        ])
             .then(() =>
                 reportEvent(this.config, this.sessionId, endedEvent).catch((err: unknown) => {
                     log.warn('ended report failed', {
@@ -127,10 +133,22 @@ export class ControlHandler {
         })
 
         this.onDetached()
-        void reportEvent(this.config, this.sessionId, {
-            event: 'manager_left',
-            occurred_at: new Date().toISOString(),
-        })
+        const occurredAt = new Date().toISOString()
+        void this.tracker
+            .waitForReports(TURN_REPORT_FLUSH_TIMEOUT_MS)
+            .then(() =>
+                reportEventWithRetry(
+                    this.config,
+                    this.sessionId,
+                    { event: 'manager_left', occurred_at: occurredAt },
+                    this.managerLeftRetry,
+                ),
+            )
+            .then((delivery) => {
+                if (delivery !== 'delivered') {
+                    log.warn('manager_left report failed', { session_id: this.sessionId, delivery })
+                }
+            })
             .catch((err: unknown) => {
                 log.warn('manager_left report failed', {
                     session_id: this.sessionId,

@@ -518,3 +518,99 @@ describe('TurnTracker resume continuity', () => {
         expect(reported[1]?.is_resume_reaction).toBe(false)
     })
 })
+
+describe('TurnTracker report delivery', () => {
+    function failingFetch(statuses: Array<number | 'network'>): { attempts: number[] } {
+        const seen = { attempts: [] as number[] }
+        let call = 0
+        globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
+            const payload = JSON.parse(init?.body ?? '{}') as { event: string; turn?: ReportedTurn }
+            seen.attempts.push(payload.turn?.turn_index ?? -1)
+            const next = statuses[Math.min(call, statuses.length - 1)]
+            call += 1
+            if (next === 'network' || next === undefined) {
+                throw new TypeError('fetch failed')
+            }
+            if (next < 300 && payload.turn !== undefined) {
+                reported.push(payload.turn)
+            }
+            return new Response('{}', { status: next })
+        }) as unknown as typeof fetch
+        return seen
+    }
+
+    function retryingTracker(publisher: FakePublisher, sleep: (ms: number) => Promise<void>): TurnTracker {
+        return new TurnTracker(publisher as unknown as Publisher, config, 'session-1', () => 'committed', 0, {
+            backoffMs: [500, 1_000, 2_000, 4_000, 8_000],
+            sleep,
+        })
+    }
+
+    test('retries a turn the orchestrator could not take and keeps its index and timecode', async () => {
+        const seen = failingFetch([503, 'network', 204])
+        const slept: number[] = []
+        const publisher = new FakePublisher()
+        const tracker = retryingTracker(publisher, async (ms) => {
+            slept.push(ms)
+        })
+
+        publisher.offsetMs = 2_000
+        tracker.onClientText('Добрий день')
+        await tracker.waitForReports(1_000)
+
+        expect(seen.attempts).toEqual([0, 0, 0])
+        expect(slept).toEqual([500, 1_000])
+        expect(reported).toEqual([
+            { turn_index: 0, speaker: 'client', text: 'Добрий день', offset_ms: 2_000, is_resume_reaction: false },
+        ])
+    })
+
+    test('does not retry a rejected turn', async () => {
+        const seen = failingFetch([400])
+        const tracker = retryingTracker(new FakePublisher(), async () => undefined)
+
+        tracker.onClientText('Добрий день')
+        await tracker.waitForReports(1_000)
+
+        expect(seen.attempts).toEqual([0])
+    })
+
+    test('gives up after five retries', async () => {
+        const seen = failingFetch(['network'])
+        const tracker = retryingTracker(new FakePublisher(), async () => undefined)
+
+        tracker.onClientText('Добрий день')
+        await tracker.waitForReports(1_000)
+
+        expect(seen.attempts).toHaveLength(6)
+    })
+
+    test('a healthy turn is sent once and leaves nothing in flight', async () => {
+        const tracker = retryingTracker(new FakePublisher(), async () => undefined)
+
+        tracker.onClientText('Добрий день')
+        await tracker.waitForReports(1_000)
+
+        expect(reported).toHaveLength(1)
+        const started = Date.now()
+        await tracker.waitForReports(5_000)
+        expect(Date.now() - started).toBeLessThan(50)
+    })
+
+    test('waiting for reports is capped', async () => {
+        failingFetch([503])
+        const tracker = retryingTracker(
+            new FakePublisher(),
+            () =>
+                new Promise((resolve) => {
+                    setTimeout(resolve, 1_000)
+                }),
+        )
+
+        tracker.onClientText('Добрий день')
+        const started = Date.now()
+        await tracker.waitForReports(30)
+
+        expect(Date.now() - started).toBeLessThan(500)
+    })
+})

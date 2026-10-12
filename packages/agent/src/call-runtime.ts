@@ -5,10 +5,19 @@ import { pacingPhaseToNudge } from './nudge.js'
 import type { PacingTracker } from './pacing.js'
 import type { Publisher } from './publisher.js'
 import { log } from './logger.js'
-import { probeSessionOpen, reportEvent } from './session-config.js'
+import {
+    probeSessionOpen,
+    reportEvent,
+    retryEvent,
+    sendEvent,
+    type AgentEvent,
+    type EventDelivery,
+    type EventRetryOptions,
+} from './session-config.js'
 import {
     PACING_CHECK_INTERVAL_MS,
     SESSION_OPEN_PROBE_EVERY_SECONDS,
+    STARTED_REPORT_BACKOFF_MS,
 } from './runtime-constants.js'
 
 interface PacingChecksOptions {
@@ -76,16 +85,25 @@ export function createOrchestratorDeadlineProbe(
     }
 }
 
+export interface StartedRetryOptions {
+    shouldContinue: () => boolean
+    backoffMs?: readonly number[]
+    sleep?: (ms: number) => Promise<void>
+}
+
 export async function reportSessionStarted(
     config: WorkerConfig,
     sessionId: string,
     publisher: Publisher,
+    retry: StartedRetryOptions,
 ): Promise<void> {
+    const event: AgentEvent = {
+        event: 'started',
+        occurred_at: new Date().toISOString(),
+    }
+    let delivery: EventDelivery = 'retryable'
     try {
-        await reportEvent(config, sessionId, {
-            event: 'started',
-            occurred_at: new Date().toISOString(),
-        })
+        delivery = await sendEvent(config, sessionId, event)
     } catch (err: unknown) {
         log.warn('started report failed', {
             session_id: sessionId,
@@ -93,6 +111,35 @@ export async function reportSessionStarted(
         })
     }
     publisher.markMediaStart()
+    if (delivery === 'retryable') {
+        const options: EventRetryOptions = {
+            backoffMs: retry.backoffMs ?? STARTED_REPORT_BACKOFF_MS,
+            shouldContinue: retry.shouldContinue,
+        }
+        if (retry.sleep !== undefined) {
+            options.sleep = retry.sleep
+        }
+        void retryStartedInBackground(config, sessionId, event, options)
+    }
+}
+
+async function retryStartedInBackground(
+    config: WorkerConfig,
+    sessionId: string,
+    event: AgentEvent,
+    options: EventRetryOptions,
+): Promise<void> {
+    try {
+        const delivery = await retryEvent(config, sessionId, event, options)
+        if (delivery !== 'delivered') {
+            log.warn('started report not delivered after retries', { session_id: sessionId, delivery })
+        }
+    } catch (err: unknown) {
+        log.warn('started report retry failed', {
+            session_id: sessionId,
+            error: err instanceof Error ? err.message : String(err),
+        })
+    }
 }
 
 export function reportManagerReturned(config: WorkerConfig, sessionId: string): void {
