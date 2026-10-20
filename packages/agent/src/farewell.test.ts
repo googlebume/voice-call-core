@@ -13,6 +13,10 @@ describe('looksLikeFarewell', () => {
         expect(looksLikeFarewell('Чекаю на документи, дякую.')).toBe(true)
     })
 
+    test('detects a client walking out over an insult in uk', () => {
+        expect(looksLikeFarewell('Сергію, ви що собі дозволяєте? Я з вами розмову закінчила. До побачення.')).toBe(true)
+    })
+
     test('ignores mid-call agreement without closing in uk', () => {
         expect(looksLikeFarewell('Домовились про зустріч у вівторок.')).toBe(false)
     })

@@ -30,7 +30,6 @@ export const CLOSING_URGENT_SPEAK_AFTER_SILENCE_MS = 1_500
 export const FINAL_WRAP_UP_ATTEMPT = 3
 export const PROMPTED_SPEECH_TIMEOUT_MS = 20_000
 export const SESSION_OPEN_PROBE_EVERY_SECONDS = 5
-export const MIN_AGENT_TURNS_FOR_FAREWELL = 6
 
 // A whole call's worth of questions, at a looser bar than full replies: two questions that
 // differ only in a word or two are the same question to the manager hearing them.

@@ -80,7 +80,6 @@ import {
     HANGUP_SILENCE_POLL_MS,
     MANAGER_END_NUDGE_FALLBACK_MS,
     MANAGER_END_REPLY_TIMEOUT_MS,
-    MIN_AGENT_TURNS_FOR_FAREWELL,
     QUESTION_SIMILARITY,
     QUESTION_WINDOW_SIZE,
     REALTIME_RECOVERY_CHECK_INTERVAL_MS,
@@ -645,16 +644,16 @@ export default defineAgent({
                 }
 
                 // The end_call tool is the primary path; this heuristic only covers the
-                // rare case where the model says goodbye without calling it. Gated on the same
-                // hard floor as commitHangup, not the old soft minimum - the model's own reasons
-                // for ending are not second-guessed here either.
+                // case where the model says goodbye without calling it. Gated on the same
+                // hard floor as commitHangup and nothing else - no turn-count minimum either: a
+                // client that walks out over an insult says goodbye a few turns in, and without
+                // this it stays on the line until the manager speaks again.
                 const markerSeen = /\[END_CALL(?:\s*:\s*\w+\s*)?\]/i.test(text)
                 const elapsedSeconds = elapsedMs / 1000
                 if (
                     !markerSeen &&
                     looksLikeFarewell(text, sessionConfig.locale) &&
-                    elapsedSeconds >= HARD_FLOOR_SECONDS &&
-                    agentTurnCount >= MIN_AGENT_TURNS_FOR_FAREWELL
+                    elapsedSeconds >= HARD_FLOOR_SECONDS
                 ) {
                     scheduleFarewellHangup()
                 }
