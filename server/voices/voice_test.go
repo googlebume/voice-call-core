@@ -77,7 +77,7 @@ func TestDefaultIsOpenAI(t *testing.T) {
 func TestProviderOfMatchesCatalogSplit(t *testing.T) {
 	t.Parallel()
 
-	openaiVoices := []Voice{Alloy, Ash, Ballad, Coral, Echo, Sage, Shimmer, Verse, Marin, Cedar}
+	openaiVoices := []Voice{Alloy, Ash, Ballad, Coral, Echo, Sage, Shimmer, Verse, Marin, Cedar, Beacon, Cinder, Stone, Vesper}
 	geminiVoices := []Voice{Zephyr, Kore, Leda, Aoede, Puck, Charon, Fenrir, Orus}
 
 	for _, voice := range openaiVoices {

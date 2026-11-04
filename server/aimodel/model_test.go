@@ -71,3 +71,20 @@ func TestValidateModelIDAcceptsExactlyMaxLength(t *testing.T) {
 		t.Fatalf("ValidateModelID(len=%d): %v", len(exact), err)
 	}
 }
+
+func TestIsGPTLiveModel(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]bool{
+		"gpt-live-1":       true,
+		" GPT-Live-1 ":     true,
+		"gpt-realtime-2.1": false,
+		"gpt-5.6-luna":     false,
+		"":                 false,
+	}
+	for id, want := range tests {
+		if got := IsGPTLiveModel(id); got != want {
+			t.Fatalf("IsGPTLiveModel(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

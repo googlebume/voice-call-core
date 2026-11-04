@@ -71,6 +71,8 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 		{"gpt-realtime-1.5", aimodel.ProviderOpenAI, "gpt-realtime-1.5", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
 		{"gpt-realtime snapshot", aimodel.ProviderOpenAI, "gpt-realtime-2025-08-28", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
 		{"gpt-6-luna", aimodel.ProviderOpenAI, "gpt-6-luna", aiusage.Price{Input: 0.1, CachedInput: 0.01, Output: 0.5}},
+		{"gpt-live-1 per minute", aimodel.ProviderOpenAI, "gpt-live-1", aiusage.Price{AudioPerMinute: 0.05, HasAudioPerMinute: true}},
+		{"gpt-5.6-luna live backend", aimodel.ProviderOpenAI, "gpt-5.6-luna", aiusage.Price{Input: 0.2, CachedInput: 0.02, Output: 1.2}},
 		{"gemini-3.8-live", aimodel.ProviderGemini, "gemini-3.8-live", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
 		{"gemini-3.8-live-extended-thinking", aimodel.ProviderGemini, "gemini-3.8-live-extended-thinking", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
 		{"gemini-3.1-flash-live-preview", aimodel.ProviderGemini, "gemini-3.1-flash-live-preview", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
@@ -86,6 +88,23 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 				t.Fatalf("price = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseAudioPerMinute(t *testing.T) {
+	book, err := Parse([]byte(`[{"provider":"openai","model":"gpt-live-1","audio_per_minute":0.05},{"provider":"openai","model":"gpt-5-mini","input":0.25}]`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	live := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-live-1"}]
+	if !live.HasAudioPerMinute || live.AudioPerMinute != 0.05 {
+		t.Fatalf("gpt-live-1 = %+v, want 0.05 per minute", live)
+	}
+	if book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}].HasAudioPerMinute {
+		t.Fatal("a token-only price must not have a per-minute tariff")
+	}
+	if _, err := Parse([]byte(`[{"provider":"openai","model":"gpt-live-1","audio_per_minute":-1}]`)); err == nil {
+		t.Fatal("expected error for a negative audio_per_minute")
 	}
 }
 

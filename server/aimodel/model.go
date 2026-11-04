@@ -27,3 +27,8 @@ func ValidateModelID(value string) (string, error) {
 	}
 	return trimmed, nil
 }
+
+// IsGPTLiveModel - OpenAI full-duplex голосова модель GPT-Live, якій потрібна модель voice_backend.
+func IsGPTLiveModel(modelID string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelID)), "gpt-live")
+}

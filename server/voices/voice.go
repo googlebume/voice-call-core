@@ -23,6 +23,12 @@ const (
 	Marin   Voice = "marin"
 	Cedar   Voice = "cedar"
 
+	// Голоси лише GPT-Live (gpt-live-*); стать OpenAI не документує, тому тон нейтральний.
+	Beacon Voice = "beacon"
+	Cinder Voice = "cinder"
+	Stone  Voice = "stone"
+	Vesper Voice = "vesper"
+
 	Zephyr Voice = "Zephyr"
 	Kore   Voice = "Kore"
 	Leda   Voice = "Leda"
@@ -48,13 +54,14 @@ const (
 
 var all = []Voice{
 	Alloy, Ash, Ballad, Coral, Echo, Sage, Shimmer, Verse, Marin, Cedar,
+	Beacon, Cinder, Stone, Vesper,
 	Zephyr, Kore, Leda, Aoede, Puck, Charon, Fenrir, Orus,
 }
 
 // AllVoicesCount - кількість голосів у каталозі; той самий контракт, що й
 // packages/api-contracts/src/voice.ts REALTIME_VOICES. Розбіжність - баг,
 // зафіксовано TestCatalogSizeMatchesTsContract.
-const AllVoicesCount = 18
+const AllVoicesCount = 22
 
 var voiceProvider = map[Voice]aimodel.Provider{
 	Alloy:   aimodel.ProviderOpenAI,
@@ -67,6 +74,10 @@ var voiceProvider = map[Voice]aimodel.Provider{
 	Verse:   aimodel.ProviderOpenAI,
 	Marin:   aimodel.ProviderOpenAI,
 	Cedar:   aimodel.ProviderOpenAI,
+	Beacon:  aimodel.ProviderOpenAI,
+	Cinder:  aimodel.ProviderOpenAI,
+	Stone:   aimodel.ProviderOpenAI,
+	Vesper:  aimodel.ProviderOpenAI,
 	Zephyr:  aimodel.ProviderGemini,
 	Kore:    aimodel.ProviderGemini,
 	Leda:    aimodel.ProviderGemini,
@@ -88,6 +99,10 @@ var voiceTone = map[Voice]Tone{
 	Verse:   ToneMasculine,
 	Marin:   ToneFeminine,
 	Cedar:   ToneMasculine,
+	Beacon:  ToneNeutral,
+	Cinder:  ToneNeutral,
+	Stone:   ToneNeutral,
+	Vesper:  ToneNeutral,
 	Zephyr:  ToneFeminine,
 	Kore:    ToneFeminine,
 	Leda:    ToneFeminine,
