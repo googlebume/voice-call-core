@@ -82,3 +82,12 @@ export function openAIRealtimeCapabilities(model: string): OpenAIRealtimeCapabil
         ? { family: 'gpt-realtime-2', reasoningEffort: VOICE_REASONING_EFFORT }
         : { family: 'gpt-realtime-legacy', reasoningEffort: undefined }
 }
+
+// GPT-Live is a full-duplex model on its own WebSocket protocol, not a Realtime API model:
+// it takes no temperature, speed, VAD or transcription settings, and its tools run on a
+// backend Responses model. gpt-live-transcribe is a transcription model, not a voice.
+const GPT_LIVE = /^gpt-live-\d/
+
+export function isGptLiveModel(model: string): boolean {
+    return GPT_LIVE.test(model.trim().toLowerCase())
+}

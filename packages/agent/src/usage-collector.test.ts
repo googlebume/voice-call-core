@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { metrics } from '@livekit/agents'
-import { UsageCollector } from './usage-collector.js'
+import { BackendUsageCollector, UsageCollector } from './usage-collector.js'
 
 function metric(partial: Partial<metrics.RealtimeModelMetrics>): metrics.RealtimeModelMetrics {
     return {
@@ -31,6 +31,19 @@ function metric(partial: Partial<metrics.RealtimeModelMetrics>): metrics.Realtim
 }
 
 describe('UsageCollector', () => {
+    test('counts Gemini thinking tokens as output text', () => {
+        const collector = new UsageCollector()
+        collector.add(
+            metric({
+                reasoningTokens: 40,
+                outputTokenDetails: { textTokens: 5, audioTokens: 60, imageTokens: 0 },
+            }),
+        )
+
+        expect(collector.value()?.output_text_tokens).toBe(45)
+        expect(collector.value()?.output_audio_tokens).toBe(60)
+    })
+
     test('splits full cachedTokensDetails into six non-overlapping counters', () => {
         const collector = new UsageCollector()
         collector.add(
@@ -185,5 +198,58 @@ describe('UsageCollector', () => {
     test('returns null for zero aggregate', () => {
         const collector = new UsageCollector()
         expect(collector.value()).toBeNull()
+    })
+})
+
+describe('GPT-Live usage', () => {
+    test('session duration becomes billed seconds while tokens stay empty', () => {
+        const collector = new UsageCollector()
+        collector.add(metric({ sessionDurationMs: 60_000 }))
+        collector.add(metric({ sessionDurationMs: 12_345 }))
+
+        expect(collector.billedSeconds()).toBe(72.345)
+        expect(collector.value()).toBeNull()
+    })
+
+    test('token models bill no seconds', () => {
+        const collector = new UsageCollector()
+        collector.add(metric({ outputTokenDetails: { textTokens: 3, audioTokens: 9, imageTokens: 0 } }))
+
+        expect(collector.billedSeconds()).toBe(0)
+    })
+
+    test('backend responses split cached prompt tokens and keep reasoning in output', () => {
+        const collector = new BackendUsageCollector()
+        const llm = (promptTokens: number, cached: number, completion: number, modelName = 'gpt-5.6-luna'): metrics.LLMMetrics => ({
+            type: 'llm_metrics',
+            label: 'GPTLiveModel',
+            requestId: 'resp_1',
+            timestamp: Date.now(),
+            durationMs: 0,
+            ttftMs: -1,
+            cancelled: false,
+            promptTokens,
+            promptCachedTokens: cached,
+            completionTokens: completion,
+            reasoningTokens: 5,
+            totalTokens: promptTokens + completion,
+            tokensPerSecond: 0,
+            metadata: { modelName, modelProvider: 'api.openai.com' },
+        })
+        collector.add(llm(376, 100, 18))
+        collector.add(llm(200, 0, 10))
+        collector.add(llm(10, 0, 1, ''))
+
+        expect(collector.values()).toEqual([
+            {
+                model: 'gpt-5.6-luna',
+                input_text_tokens: 476,
+                input_audio_tokens: 0,
+                cached_input_text_tokens: 100,
+                cached_input_audio_tokens: 0,
+                output_text_tokens: 28,
+                output_audio_tokens: 0,
+            },
+        ])
     })
 })

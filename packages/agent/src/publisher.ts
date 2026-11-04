@@ -114,6 +114,11 @@ export class Publisher {
         return this.offsetMs()
     }
 
+    /** Recording timecode of an earlier wall-clock moment. */
+    offsetAtWallMs(wallMs: number): number {
+        return this.offsetBaseMs + Math.max(0, wallMs - this.startedAtMs)
+    }
+
     currentAgent(): VoiceAgentActivity {
         return this.stateSnapshot.agent
     }

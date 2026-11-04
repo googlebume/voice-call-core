@@ -57,6 +57,26 @@ describe('parseAgentConfig locale handling', () => {
         expect(config.realtimeModel).toBe('gemini-live-2.5-flash-preview')
     })
 
+    test('parses the GPT-Live backend model and reasoning effort', () => {
+        const config = parseAgentConfig(
+            {
+                ...basePayload,
+                realtime_model: 'gpt-live-1',
+                live_backend_model: ' gpt-5.6-luna ',
+                live_backend_reasoning_effort: 'low',
+            },
+            'test-session',
+        )
+        expect(config.liveBackendModel).toBe('gpt-5.6-luna')
+        expect(config.liveBackendReasoningEffort).toBe('low')
+    })
+
+    test('an orchestrator without GPT-Live fields leaves the backend empty', () => {
+        const config = parseAgentConfig(basePayload, 'test-session')
+        expect(config.liveBackendModel).toBe('')
+        expect(config.liveBackendReasoningEffort).toBe('')
+    })
+
     test('falls back to openai on unknown provider', () => {
         const config = parseAgentConfig(
             {

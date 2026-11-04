@@ -100,8 +100,21 @@ interface AgentFirstGreetingOptions {
     sessionId: string
     provider: RealtimeProvider
     promptSpeech: (instruction: string | undefined) => PromptedSpeech
+    /** A full-duplex model is directed rather than asked, so it can hear a manager who is
+     * already talking and answer them instead of greeting over them. */
+    directSpeech: ((instruction: string) => PromptedSpeech) | null
     waitForListener: () => Promise<void>
     hasManagerSpoken: () => boolean
+}
+
+/** How the opening line is requested: a full-duplex model is directed, every other model asked. */
+export function promptOpening(
+    options: Pick<AgentFirstGreetingOptions, 'provider' | 'promptSpeech' | 'directSpeech'>,
+): PromptedSpeech {
+    if (options.directSpeech !== null) {
+        return options.directSpeech(GPT_LIVE_OPENING_INSTRUCTION)
+    }
+    return options.promptSpeech(options.provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined)
 }
 
 export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): void {
@@ -139,9 +152,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             })
             return
         }
-        pendingGreeting = options.promptSpeech(
-            options.provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined,
-        )
+        pendingGreeting = promptOpening(options)
         setTimeout(() => {
             if (greeted) {
                 return
@@ -212,6 +223,7 @@ import { isManagerParticipant } from './presence.js'
 import type { RealtimeProvider } from './realtime-model.js'
 import {
     GEMINI_OPENING_INSTRUCTION,
+    GPT_LIVE_OPENING_INSTRUCTION,
     GREETING_MAX_ATTEMPTS,
     GREETING_MEDIA_SETTLE_MS,
     GREETING_RETRY_DELAY_MS,

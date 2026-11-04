@@ -1,5 +1,11 @@
 import type { WorkerConfig } from './config.js'
 import type { VoiceTurnSpeaker } from './contracts.js'
+import {
+    DEFAULT_DUPLEX_TRANSCRIPT,
+    DuplexTranscript,
+    type DuplexDelta,
+    type DuplexTurnUpdate,
+} from './duplex-transcript.js'
 import type { HangupRequest } from './early-hangup.js'
 import type { EndCallOutcome } from './end-marker.js'
 import { stripEndCallMarker } from './end-marker.js'
@@ -7,6 +13,8 @@ import { log, truncateText } from './logger.js'
 import type { Publisher } from './publisher.js'
 import { TURN_REPORT_BACKOFF_MS } from './runtime-constants.js'
 import { reportEventWithRetry, type EventRetryOptions } from './session-config.js'
+
+const DUPLEX_TICK_MS = 250
 
 interface UtteranceStart {
     atMs: number
@@ -43,6 +51,9 @@ export class TurnTracker {
     private readonly onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void
     private readonly reportRetry: EventRetryOptions
     private readonly inFlightReports = new Set<Promise<void>>()
+    /** GPT-Live only: turns are cut and ordered on the model's own timeline instead. */
+    private duplex: DuplexTranscript | null = null
+    private duplexTimer: ReturnType<typeof setInterval> | null = null
 
     constructor(
         publisher: Publisher,
@@ -60,7 +71,70 @@ export class TurnTracker {
         this.reportRetry = reportRetry
     }
 
+    /**
+     * Builds the transcript of a full-duplex model from its timed fragments of both speakers
+     * ({@link onDuplexDelta}). The events that drive the live call keep flowing through the usual
+     * methods, which then stop publishing turns of their own.
+     */
+    enableDuplexTranscript(now: () => number = Date.now): void {
+        if (this.duplex !== null) {
+            return
+        }
+        this.duplex = new DuplexTranscript({
+            ...DEFAULT_DUPLEX_TRANSCRIPT,
+            now,
+            allocateIndex: () => {
+                const index = this.nextIndex
+                this.nextIndex += 1
+                return index
+            },
+            publish: (turn) => {
+                this.publisher.transcript({
+                    turn_index: turn.index,
+                    speaker: turn.speaker,
+                    text: turn.text,
+                    is_final: turn.final,
+                })
+            },
+            report: (turn) => {
+                this.reportDuplexTurn(turn)
+            },
+        })
+        this.duplexTimer = setInterval(() => {
+            this.duplex?.tick()
+        }, DUPLEX_TICK_MS)
+        this.duplexTimer.unref()
+    }
+
+    onDuplexSessionStarted(): void {
+        this.duplex?.onSessionStarted()
+    }
+
+    onDuplexDelta(speaker: VoiceTurnSpeaker, delta: DuplexDelta): void {
+        if (this.paused) {
+            return
+        }
+        this.duplex?.onDelta(speaker, delta)
+    }
+
+    private reportDuplexTurn(turn: DuplexTurnUpdate): void {
+        log.debug(`${turn.speaker} transcript`, {
+            session_id: this.sessionId,
+            turn_index: turn.index,
+            text_preview: truncateText(turn.text),
+        })
+        const text = turn.speaker === 'client' ? stripEndCallMarker(turn.text).text : turn.text
+        this.reportTurn(turn.index, turn.speaker, text, this.publisher.offsetAtWallMs(turn.startWallMs))
+    }
+
     async waitForReports(timeoutMs: number): Promise<void> {
+        if (this.duplex !== null) {
+            this.duplex.flush()
+            if (this.duplexTimer !== null) {
+                clearInterval(this.duplexTimer)
+                this.duplexTimer = null
+            }
+        }
         if (this.inFlightReports.size === 0) {
             return
         }
@@ -94,6 +168,7 @@ export class TurnTracker {
     setPaused(paused: boolean): void {
         if (paused && !this.paused) {
             this.discardManagerDraft()
+            this.duplex?.closeOpen()
         }
         this.paused = paused
     }
@@ -119,6 +194,9 @@ export class TurnTracker {
         }
         if (this.speaking.has(speaker)) {
             return
+        }
+        if (speaker === 'client') {
+            this.duplex?.onClientSpeechStart()
         }
         this.speaking.add(speaker)
         this.startsFor(speaker).push({ atMs: this.publisher.currentOffsetMs(), reported: false })
@@ -179,6 +257,12 @@ export class TurnTracker {
         if (this.isBlank(text)) {
             return
         }
+        if (this.duplex !== null) {
+            if (isFinal) {
+                this.lastManagerFinalText = text
+            }
+            return
+        }
 
         if (this.managerDraftIndex === null) {
             this.managerDraftIndex = this.nextIndex
@@ -224,7 +308,9 @@ export class TurnTracker {
         }
 
         const { text: cleaned, shouldEnd, outcome } = stripEndCallMarker(text)
-        if (!this.isBlank(cleaned)) {
+        if (this.duplex !== null) {
+            // The full-duplex transcript is built from the model's timed fragments instead.
+        } else if (!this.isBlank(cleaned)) {
             const turnIndex = this.nextIndex
             this.nextIndex += 1
 
@@ -266,8 +352,8 @@ export class TurnTracker {
         }, 0)
     }
 
-    private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string): void {
-        const offsetMs = this.takeTurnStartMs(speaker)
+    private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string, knownOffsetMs?: number): void {
+        const offsetMs = knownOffsetMs ?? this.takeTurnStartMs(speaker)
         this.lastReportedSpeaker = speaker
         const isResumeReaction = speaker === 'client' && this.resumeReactionPending
         if (isResumeReaction) {

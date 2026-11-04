@@ -14,6 +14,10 @@ export interface AgentSessionConfig {
     provider: RealtimeProvider
     transcribeModel: string
     realtimeVoice: string
+    /** Backend Responses model of a GPT-Live voice session; empty for every other model. */
+    liveBackendModel: string
+    /** Reasoning effort of that backend model; empty means the provider default. */
+    liveBackendReasoningEffort: string
     temperature: number
     speed: number
     vadSilenceMs: number
@@ -72,9 +76,11 @@ export type AgentEvent =
           event: 'usage'
           occurred_at: string
           usage: {
-              role: 'voice'
+              role: 'voice' | 'voice_backend'
               provider: 'openai' | 'gemini'
               model: string
+              /** Session seconds of a voice model priced per second (GPT-Live). */
+              billed_seconds?: number
               input_text_tokens: number
               input_audio_tokens: number
               cached_input_text_tokens: number
@@ -98,6 +104,8 @@ interface AgentConfigResponseBody {
     voice_provider: string
     transcribe_model: string
     realtime_voice: string
+    live_backend_model: string
+    live_backend_reasoning_effort: string
     temperature: number
     speed: number
     vad_silence_ms: number
@@ -231,6 +239,12 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
             typeof record['realtime_voice'] === 'string' && record['realtime_voice'] !== ''
                 ? record['realtime_voice']
                 : 'marin',
+        live_backend_model:
+            typeof record['live_backend_model'] === 'string' ? record['live_backend_model'].trim() : '',
+        live_backend_reasoning_effort:
+            typeof record['live_backend_reasoning_effort'] === 'string'
+                ? record['live_backend_reasoning_effort'].trim()
+                : '',
         temperature: typeof record['temperature'] === 'number' ? record['temperature'] : 0.8,
         speed: typeof record['speed'] === 'number' ? record['speed'] : 1.0,
         vad_silence_ms: typeof record['vad_silence_ms'] === 'number' ? record['vad_silence_ms'] : 500,
@@ -281,6 +295,8 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         provider,
         transcribeModel: parsed.transcribe_model,
         realtimeVoice: parsed.realtime_voice,
+        liveBackendModel: parsed.live_backend_model,
+        liveBackendReasoningEffort: parsed.live_backend_reasoning_effort,
         temperature: parsed.temperature,
         speed: parsed.speed,
         vadSilenceMs: parsed.vad_silence_ms,

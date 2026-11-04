@@ -3,11 +3,18 @@ import * as openai from '@livekit/agents-plugin-openai'
 import * as google from '@livekit/agents-plugin-google'
 import { voice } from '@livekit/agents'
 import { buildAgentInstructions, buildTimingGuidance } from './agent-instructions.js'
+import type { DuplexDelta } from './duplex-transcript.js'
+import type { VoiceTurnSpeaker } from './contracts.js'
 import type { AgentSessionConfig } from './session-config.js'
 import type { WorkerConfig } from './config.js'
 import { GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS } from './runtime-constants.js'
 import { buildInputAudioTranscription } from './transcription.js'
-import { geminiLiveCapabilities, openAIRealtimeCapabilities } from './realtime-capabilities.js'
+import {
+    geminiLiveCapabilities,
+    isGptLiveModel,
+    openAIRealtimeCapabilities,
+} from './realtime-capabilities.js'
+import { log } from './logger.js'
 
 export type RealtimeProvider = 'openai' | 'gemini'
 
@@ -16,7 +23,7 @@ export function supportsContextOnlyInstructions(provider: RealtimeProvider): boo
 }
 
 export interface RealtimeModelHandle {
-    llm: openai.realtime.RealtimeModel | google.realtime.RealtimeModel
+    llm: openai.realtime.RealtimeModel | google.realtime.RealtimeModel | TrackedGPTLiveModel
     provider: RealtimeProvider
     model: string
     canGenerateReply: boolean
@@ -24,7 +31,95 @@ export interface RealtimeModelHandle {
      * no language code, so its transcript of short replies can come back romanized. */
     pinsInputLanguage: boolean
     sendRealtimeText: (text: string) => boolean
+    /** Stops the model from hearing the manager while the call is paused. Only a full-duplex
+     * model needs it: it keeps listening and decides on its own when to speak. */
+    setInputMuted: (muted: boolean) => void
+    /** Timed transcript of a full-duplex model; `null` for every other model. */
+    duplexTimeline: DuplexTimeline | null
+    /** Hands a full-duplex model a stage direction to act on in its own time; `null` elsewhere.
+     * Returns false when there is no live session to take it yet. */
+    sendCommentary: ((text: string) => boolean) | null
 }
+
+export interface TranscriptTimingListener {
+    onSessionStarted: () => void
+    onDelta: (speaker: VoiceTurnSpeaker, delta: DuplexDelta) => void
+}
+
+export interface DuplexTimeline {
+    subscribe: (listener: TranscriptTimingListener) => void
+}
+
+/** GPT-Live keeps a single live session per call; the worker needs it to mute input on pause. */
+export class TrackedGPTLiveModel extends openai.realtime.GPTLiveModel {
+    activeSession: openai.realtime.GPTLiveSession | undefined
+    private readonly timingListeners = new Set<TranscriptTimingListener>()
+
+    override session(): openai.realtime.GPTLiveSession {
+        const session = super.session()
+        this.activeSession = session
+        session.on('openai_server_event_received', (event) => {
+            if (event.type === 'session.started') {
+                for (const listener of this.timingListeners) listener.onSessionStarted()
+                return
+            }
+            if (event.type !== 'session.input_transcript.delta' && event.type !== 'session.output_transcript.delta') {
+                return
+            }
+            const speaker: VoiceTurnSpeaker = event.type === 'session.input_transcript.delta' ? 'manager' : 'client'
+            const delta = { text: event.delta ?? '', startMs: event.start_ms ?? null, endMs: event.end_ms ?? null }
+            log.debug('gpt-live transcript timing', {
+                speaker,
+                start_ms: delta.startMs,
+                end_ms: delta.endMs,
+                chars: delta.text.length,
+            })
+            for (const listener of this.timingListeners) listener.onDelta(speaker, delta)
+        })
+        return session
+    }
+
+    subscribeTranscriptTiming(listener: TranscriptTimingListener): void {
+        this.timingListeners.add(listener)
+    }
+}
+
+type GptLiveReasoningEffort = NonNullable<
+    NonNullable<openai.realtime.ResponsesDelegationOptions['reasoning']>['effort']
+>
+
+const GPT_LIVE_REASONING_EFFORTS: readonly GptLiveReasoningEffort[] = [
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+]
+
+function gptLiveReasoningEffort(value: string): GptLiveReasoningEffort | undefined {
+    return GPT_LIVE_REASONING_EFFORTS.find((effort) => effort === value)
+}
+
+// The voice persona never reaches GPT-Live's backend model, yet that model is the one that calls
+// end_call and lookup_docs. It decides from the conversation, so it needs the call's ground rules.
+export const GPT_LIVE_BACKEND_INSTRUCTIONS =
+    'You are the backend of a voice sales-training call. The voice plays a prospective client; ' +
+    'the human on the line is a sales manager practising. You never speak to the manager. ' +
+    'Call end_call when one of these has happened: the manager has been seriously rude or ' +
+    'insulting (outcome refusal); the manager has stayed silent or unresponsive for a long time ' +
+    '(outcome refusal); both sides have agreed to end the conversation (outcome deal if they ' +
+    'agreed on a next step, otherwise timeout); or the client has said a complete goodbye (the ' +
+    'outcome that goodbye expresses). Otherwise the call goes on: an objection, a weak pitch or ' +
+    'a mildly sharp remark are not reasons to end it. Call ' +
+    'lookup_docs only when the manager mentions a document, number or condition the client ' +
+    'lacks, with one short query about a single fact. When no tool is needed, do nothing.'
+
+// GPT-Live accepts at most 8192 rendered tokens of instructions and history at startup.
+// Cyrillic prompts run at roughly three characters per token, so the estimate warns early.
+const GPT_LIVE_STARTUP_TOKEN_LIMIT = 8192
+const CHARS_PER_TOKEN_ESTIMATE = 3
 
 export interface RealtimeSessionHandle {
     instructions: string
@@ -101,6 +196,9 @@ export function createRealtimeModel(
     cfg: AgentSessionConfig,
     worker: WorkerConfig,
 ): RealtimeModelHandle {
+    if (cfg.provider === 'openai' && isGptLiveModel(cfg.realtimeModel)) {
+        return createGptLiveModel(cfg)
+    }
     if (cfg.provider === 'gemini') {
         const apiKey = geminiApiKey()
         if (apiKey === undefined) {
@@ -158,6 +256,9 @@ export function createRealtimeModel(
             canGenerateReply: llm.capabilities.midSessionChatCtxUpdate === true,
             pinsInputLanguage: capabilities.acceptsLanguageCode,
             sendRealtimeText: (text: string): boolean => llm.sendRealtimeText(text),
+            setInputMuted: (): void => undefined,
+            duplexTimeline: null,
+            sendCommentary: null,
         }
     }
     const apiKey = process.env['OPENAI_API_KEY']
@@ -184,5 +285,71 @@ export function createRealtimeModel(
             prefix_padding_ms: cfg.vadPrefixPaddingMs,
             silence_duration_ms: cfg.vadSilenceMs,
         },
-    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, pinsInputLanguage: true, sendRealtimeText: (): boolean => false }
+    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, pinsInputLanguage: true, sendRealtimeText: (): boolean => false, setInputMuted: (): void => undefined, duplexTimeline: null, sendCommentary: null }
+}
+
+function createGptLiveModel(cfg: AgentSessionConfig): RealtimeModelHandle {
+    const apiKey = process.env['OPENAI_API_KEY']
+    if (apiKey === undefined || apiKey.trim() === '') {
+        throw new Error('OPENAI_API_KEY is required to create GPTLiveModel')
+    }
+    if (cfg.liveBackendModel === '') {
+        log.warn('GPT-Live session has no backend model, the plugin default applies', {
+            session_id: cfg.sessionId,
+        })
+    }
+    const estimatedTokens = Math.ceil(cfg.systemPrompt.length / CHARS_PER_TOKEN_ESTIMATE)
+    if (estimatedTokens > GPT_LIVE_STARTUP_TOKEN_LIMIT) {
+        log.warn('GPT-Live instructions may exceed the startup context limit', {
+            session_id: cfg.sessionId,
+            prompt_length: cfg.systemPrompt.length,
+            estimated_tokens: estimatedTokens,
+            limit_tokens: GPT_LIVE_STARTUP_TOKEN_LIMIT,
+        })
+    }
+    const effort = gptLiveReasoningEffort(cfg.liveBackendReasoningEffort)
+    // Temperature, speed, VAD, noise reduction and the transcription model do not exist for
+    // GPT-Live: the model owns turn-taking and transcribes both sides itself.
+    const llm = new TrackedGPTLiveModel({
+        apiKey,
+        model: cfg.realtimeModel,
+        voice: cfg.realtimeVoice,
+        responsesOptions: {
+            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+            ...(cfg.liveBackendModel === '' ? {} : { model: cfg.liveBackendModel }),
+            ...(effort === undefined ? {} : { reasoning: { effort } }),
+        },
+    })
+    return {
+        llm,
+        provider: 'openai',
+        model: cfg.realtimeModel,
+        canGenerateReply: true,
+        pinsInputLanguage: false,
+        sendRealtimeText: (): boolean => false,
+        duplexTimeline: {
+            subscribe: (listener: TranscriptTimingListener): void => {
+                llm.subscribeTranscriptTiming(listener)
+            },
+        },
+        sendCommentary: (text: string): boolean => {
+            const session = llm.activeSession
+            if (session === undefined) {
+                return false
+            }
+            session.appendCommentary(text)
+            return true
+        },
+        setInputMuted: (muted: boolean): void => {
+            const session = llm.activeSession
+            if (session === undefined) {
+                return
+            }
+            if (muted) {
+                session.muteInput()
+            } else {
+                session.unmuteInput()
+            }
+        },
+    }
 }

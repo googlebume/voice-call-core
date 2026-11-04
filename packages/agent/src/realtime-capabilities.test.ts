@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { GEMINI_RULES, geminiLiveCapabilities, openAIRealtimeCapabilities } from './realtime-capabilities.js'
+import {
+    GEMINI_RULES,
+    geminiLiveCapabilities,
+    isGptLiveModel,
+    openAIRealtimeCapabilities,
+} from './realtime-capabilities.js'
 
 describe('geminiLiveCapabilities', () => {
     const cases: ReadonlyArray<{
@@ -66,4 +71,16 @@ describe('openAIRealtimeCapabilities', () => {
             expect(openAIRealtimeCapabilities(c.model).reasoningEffort).toBe(c.effort)
         })
     }
+})
+
+describe('isGptLiveModel', () => {
+    test.each([
+        ['gpt-live-1', true],
+        ['GPT-Live-1.1', true],
+        ['gpt-live-transcribe', false],
+        ['gpt-realtime-2.1', false],
+        ['gemini-3.8-live', false],
+    ])('%s -> %p', (model, expected) => {
+        expect(isGptLiveModel(model)).toBe(expected)
+    })
 })

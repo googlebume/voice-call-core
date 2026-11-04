@@ -39,6 +39,8 @@ export const FAREWELL_DICTIONARIES: Record<AgentLocale, FarewellDictionary> = {
             'на все добре',
             'гарного дня',
             'бувайте',
+            'всього доброго',
+            'всього найкращого',
             'дякую я подумаю',
         ],
         agreement: ['домовились', 'надішліть', 'чекаю'],

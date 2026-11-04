@@ -33,10 +33,16 @@ export class UsageCollector {
         output_text_tokens: 0,
         output_audio_tokens: 0,
     }
+    private sessionMs = 0
     private loggedCacheFallback = false
     private loggedInputSplitGap = false
 
     add(value: metrics.RealtimeModelMetrics): void {
+        // Only a per-second voice model (GPT-Live) reports session duration; its tokens are zero.
+        const sessionMs = value.sessionDurationMs ?? 0
+        if (Number.isFinite(sessionMs) && sessionMs > 0) {
+            this.sessionMs += sessionMs
+        }
         const inputDetails = value.inputTokenDetails
         const outputDetails = value.outputTokenDetails
 
@@ -79,12 +85,59 @@ export class UsageCollector {
         this.usage.cached_input_audio_tokens += cachedAudio
         this.usage.input_text_tokens += Math.max(textTokens - cachedText, 0)
         this.usage.input_audio_tokens += Math.max(audioTokens - cachedAudio, 0)
-        this.usage.output_text_tokens += outputDetails?.textTokens ?? 0
+        // Gemini тарифікує thinking як вихідний текст, але не включає його в розбивку
+        // за модальностями - лише в reasoningTokens. OpenAI це поле не заповнює.
+        this.usage.output_text_tokens += (outputDetails?.textTokens ?? 0) + (value.reasoningTokens ?? 0)
         this.usage.output_audio_tokens += outputDetails?.audioTokens ?? 0
     }
 
     value(): RealtimeUsage | null {
         const usage = this.usage
         return Object.values(usage).some((count) => count > 0) ? { ...usage } : null
+    }
+
+    /** Session seconds of a per-second voice model, rounded to milliseconds; 0 for token models. */
+    billedSeconds(): number {
+        return Math.round(this.sessionMs) / 1000
+    }
+}
+
+export interface BackendUsage extends RealtimeUsage {
+    model: string
+}
+
+/**
+ * Токени фонової Responses-моделі GPT-Live: вона виконує інструменти й міркування, і
+ * тарифікується окремо від голосу. `completionTokens` уже містить reasoning-токени, а
+ * `promptTokens` - кешовані.
+ */
+export class BackendUsageCollector {
+    private readonly usage = new Map<string, BackendUsage>()
+
+    add(value: metrics.LLMMetrics): void {
+        const model = value.metadata?.modelName ?? ''
+        if (model === '') {
+            return
+        }
+        const cached = Math.max(value.promptCachedTokens, 0)
+        const current = this.usage.get(model) ?? {
+            model,
+            input_text_tokens: 0,
+            input_audio_tokens: 0,
+            cached_input_text_tokens: 0,
+            cached_input_audio_tokens: 0,
+            output_text_tokens: 0,
+            output_audio_tokens: 0,
+        }
+        current.cached_input_text_tokens += cached
+        current.input_text_tokens += Math.max(value.promptTokens - cached, 0)
+        current.output_text_tokens += Math.max(value.completionTokens, 0)
+        this.usage.set(model, current)
+    }
+
+    values(): BackendUsage[] {
+        return [...this.usage.values()]
+            .filter((usage) => usage.input_text_tokens + usage.cached_input_text_tokens + usage.output_text_tokens > 0)
+            .map((usage) => ({ ...usage }))
     }
 }

@@ -26,6 +26,10 @@ class FakePublisher {
     transcript(): void {
         // The transcript stream is not what the timecodes are read from.
     }
+
+    offsetAtWallMs(wallMs: number): number {
+        return wallMs
+    }
 }
 
 function trackerWith(publisher: FakePublisher): TurnTracker {
@@ -612,5 +616,53 @@ describe('TurnTracker report delivery', () => {
         await tracker.waitForReports(30)
 
         expect(Date.now() - started).toBeLessThan(500)
+    })
+})
+
+describe('TurnTracker with a GPT-Live transcript', () => {
+    test('reports whole turns in speaking order with timeline timecodes', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+        let now = 0
+        tracker.enableDuplexTranscript(() => now)
+        tracker.onDuplexSessionStarted()
+
+        // The reply is heard at 7.3s, before the manager's 6.0-7.0s turn is transcribed; the
+        // model timeline happens to match the wall clock here.
+        now = 7_300
+        tracker.markSpeechStart('client')
+        now = 7_400
+        tracker.onDuplexDelta('client', { text: 'Слухаю вас,', startMs: 7_300, endMs: 7_700 })
+        now = 7_900
+        tracker.onDuplexDelta('manager', { text: 'Алло', startMs: 6_000, endMs: 6_500 })
+        now = 8_400
+        tracker.onDuplexDelta('manager', { text: ', так-так, чую', startMs: 6_600, endMs: 7_000 })
+        tracker.onManagerText('Алло, так-так, чую', true)
+        tracker.onDuplexDelta('client', { text: ' хто це?', startMs: 7_800, endMs: 8_300 })
+        tracker.onClientText('Слухаю вас, хто це?')
+        now = 20_000
+        await tracker.waitForReports(1_000)
+
+        expect(reported.map((turn) => [turn.turn_index, turn.speaker, turn.text, turn.offset_ms])).toEqual([
+            [0, 'manager', 'Алло, так-так, чую', 6_000],
+            [1, 'client', 'Слухаю вас, хто це?', 7_300],
+        ])
+        expect(tracker.lastManagerText()).toBe('Алло, так-так, чую')
+    })
+
+    test('a paused call takes no manager text into the transcript', async () => {
+        const publisher = new FakePublisher()
+        const tracker = trackerWith(publisher)
+        let now = 0
+        tracker.enableDuplexTranscript(() => now)
+        tracker.onDuplexSessionStarted()
+        tracker.setPaused(true)
+        now = 1_000
+        tracker.onDuplexDelta('manager', { text: 'це не для запису', startMs: 500, endMs: 900 })
+        tracker.setPaused(false)
+        now = 20_000
+        await tracker.waitForReports(1_000)
+
+        expect(reported).toEqual([])
     })
 })

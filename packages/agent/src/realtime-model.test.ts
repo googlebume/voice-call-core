@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { initializeLogger } from '../node_modules/@livekit/agents/dist/log.js'
-import { createRealtimeModel, createRealtimeSession } from './realtime-model.js'
+import {
+    createRealtimeModel,
+    createRealtimeSession,
+    GPT_LIVE_BACKEND_INSTRUCTIONS,
+    TrackedGPTLiveModel,
+} from './realtime-model.js'
 import type { AgentSessionConfig } from './session-config.js'
 import type { WorkerConfig } from './config.js'
 
@@ -12,6 +17,8 @@ const baseConfig: AgentSessionConfig = {
     provider: 'openai',
     transcribeModel: 'gpt-4o-mini-transcribe',
     realtimeVoice: 'marin',
+    liveBackendModel: '',
+    liveBackendReasoningEffort: '',
     temperature: 0.8,
     speed: 1.1,
     vadSilenceMs: 500,
@@ -157,8 +164,7 @@ describe('createRealtimeModel', () => {
         expect(options['language']).toBeUndefined()
         expect(options['toolBehavior']).toBe('BLOCKING')
         expect(handle.pinsInputLanguage).toBe(false)
-        // Silence prompts and the greeting rely on generateReply; the LiveKit plugin only
-        // turns it off for model ids containing "3.1".
+        // Silence prompts and the greeting rely on generateReply.
         expect(handle.canGenerateReply).toBe(true)
     })
 
@@ -174,7 +180,8 @@ describe('createRealtimeModel', () => {
         const openai = createRealtimeModel(baseConfig, baseWorker)
 
         expect(gemini31.pinsInputLanguage).toBe(true)
-        expect(gemini31.canGenerateReply).toBe(false)
+        // Since @livekit/agents-plugin-google 1.9 Gemini 3.1 takes generateReply as a content turn.
+        expect(gemini31.canGenerateReply).toBe(true)
         expect(openai.pinsInputLanguage).toBe(true)
     })
 
@@ -384,5 +391,88 @@ describe('createRealtimeSession instructions', () => {
 
         expect(withLookup.instructions).toContain('## Your documents')
         expect(withoutLookup.instructions).not.toContain('## Your documents')
+    })
+})
+
+describe('createRealtimeModel for GPT-Live', () => {
+    const gptLive: AgentSessionConfig = {
+        ...baseConfig,
+        realtimeModel: 'gpt-live-1',
+        realtimeVoice: 'cedar',
+        liveBackendModel: 'gpt-5.6-luna',
+        liveBackendReasoningEffort: 'low',
+    }
+
+    test('builds a full-duplex model with its backend Responses model', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(gptLive, baseWorker)
+
+        expect(handle.llm).toBeInstanceOf(TrackedGPTLiveModel)
+        const options = (handle.llm as TrackedGPTLiveModel)._opts
+        expect(options.model).toBe('gpt-live-1')
+        expect(options.voice).toBe('cedar')
+        expect(options.delegation).toBe('responses')
+        expect(options.responsesOptions).toEqual({
+            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+            model: 'gpt-5.6-luna',
+            reasoning: { effort: 'low' },
+        })
+        expect(handle.provider).toBe('openai')
+        expect(handle.canGenerateReply).toBe(true)
+        expect(handle.pinsInputLanguage).toBe(false)
+    })
+
+    test('leaves the backend to the plugin default when the config names none', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(
+            { ...gptLive, liveBackendModel: '', liveBackendReasoningEffort: 'turbo' },
+            baseWorker,
+        )
+
+        expect((handle.llm as TrackedGPTLiveModel)._opts.responsesOptions).toEqual({
+            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+        })
+    })
+
+    test('muting before the live session exists is a no-op', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(gptLive, baseWorker)
+
+        expect(() => handle.setInputMuted(true)).not.toThrow()
+    })
+
+    test('a Realtime API model keeps the Realtime plugin', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(baseConfig, baseWorker)
+
+        expect(handle.llm).not.toBeInstanceOf(TrackedGPTLiveModel)
+    })
+})
+
+describe('TrackedGPTLiveModel transcript timing', () => {
+    test('forwards the session start and timed fragments of both speakers', async () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        const model = new TrackedGPTLiveModel({ apiKey: 'test-openai-key' })
+        const events: string[] = []
+        model.subscribeTranscriptTiming({
+            onSessionStarted: () => events.push('started'),
+            onDelta: (speaker, delta) => events.push(`${speaker}:${delta.text}@${delta.startMs}-${delta.endMs}`),
+        })
+        const session = model.session()
+        session.emit('openai_server_event_received', { type: 'session.started', session: { id: 'live_1' } })
+        session.emit('openai_server_event_received', {
+            type: 'session.input_transcript.delta',
+            delta: 'Алло',
+            start_ms: 6_000,
+            end_ms: 6_500,
+        })
+        session.emit('openai_server_event_received', { type: 'session.output_transcript.delta', delta: 'Слухаю' })
+
+        expect(events).toEqual(['started', 'manager:Алло@6000-6500', 'client:Слухаю@null-null'])
+        await session.close()
     })
 })

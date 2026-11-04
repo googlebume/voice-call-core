@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { ServerInitiatedSpeech, stageDirection } from './speech-prompt.js'
+import type { voice } from '@livekit/agents'
+import type { RealtimeModelHandle } from './realtime-model.js'
+import { createPromptSpeechController, ServerInitiatedSpeech, stageDirection } from './speech-prompt.js'
 
 describe('stageDirection', () => {
     test('marks the instruction as coming from the call system, not from the manager', () => {
@@ -50,3 +52,36 @@ describe('ServerInitiatedSpeech', () => {
         expect(speech.isSettled()).toBe(true)
     })
 })
+
+describe('createPromptSpeechController direct', () => {
+    const session = {} as voice.AgentSession
+
+    test('GPT-Live gets the instruction as a stage direction it acts on itself', () => {
+        const sent: string[] = []
+        const realtime = {
+            sendCommentary: (text: string): boolean => {
+                sent.push(text)
+                return true
+            },
+        } as unknown as RealtimeModelHandle
+        const controller = createPromptSpeechController(session, realtime, 's1')
+
+        const speech = controller.direct?.('Answer the phone.')
+
+        expect(sent).toEqual([stageDirection('Answer the phone.')])
+        speech?.interrupt()
+    })
+
+    test('a stage direction before the live session exists settles at once', async () => {
+        const realtime = { sendCommentary: (): boolean => false } as unknown as RealtimeModelHandle
+        const controller = createPromptSpeechController(session, realtime, 's1')
+
+        await controller.direct?.('Answer the phone.').waitForPlayout()
+    })
+
+    test('other models have no stage directions', () => {
+        const realtime = { sendCommentary: null } as unknown as RealtimeModelHandle
+        expect(createPromptSpeechController(session, realtime, 's1').direct).toBeNull()
+    })
+})
+

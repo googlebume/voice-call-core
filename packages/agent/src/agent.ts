@@ -134,6 +134,18 @@ export default defineAgent({
                 commitHangup(outcome, 'marker'),
             sessionConfig.turnIndexBase,
         )
+        const duplexTimeline = realtime.duplexTimeline
+        if (duplexTimeline !== null) {
+            tracker.enableDuplexTranscript()
+            duplexTimeline.subscribe({
+                onSessionStarted: () => {
+                    tracker.onDuplexSessionStarted()
+                },
+                onDelta: (speaker, delta) => {
+                    tracker.onDuplexDelta(speaker, delta)
+                },
+            })
+        }
         control = new ControlHandler({
             room: ctx.room,
             session,
@@ -706,6 +718,7 @@ export default defineAgent({
             lastLineEvent = activity === 'listening' ? 'agent_idle' : 'other'
             promptSpeechController.onAgentState(event.newState)
             clientThinking = activity === 'thinking'
+            responseWatchdog.onAgentSpeaking(activity === 'speaking')
             if (activity === 'speaking') {
                 clientSpeaking = true
                 tracker.markSpeechStart('client')
@@ -726,6 +739,7 @@ export default defineAgent({
             if (paused === callClock.isPaused()) {
                 return
             }
+            realtime.setInputMuted(paused)
             if (paused) {
                 callClock.pause()
                 responseWatchdog.setPaused(true)
@@ -1019,6 +1033,7 @@ export default defineAgent({
                         sessionId,
                         provider: realtime.provider,
                         promptSpeech,
+                        directSpeech: promptSpeechController.direct,
                         waitForListener: waitForGreetingListener,
                         hasManagerSpoken: () => managerHasSpoken,
                     })

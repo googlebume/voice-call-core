@@ -17,6 +17,7 @@ export class ResponseWatchdog {
     private waitingSinceMs: number | null = null
     private nudged = false
     private managerSpeaking = false
+    private agentSpeaking = false
     private paused = false
 
     constructor(options: ResponseWatchdogOptions) {
@@ -30,7 +31,9 @@ export class ResponseWatchdog {
     }
 
     onManagerTurnEnded(): void {
-        if (this.paused) {
+        // A client already speaking is the reply. A full-duplex model (GPT-Live) starts
+        // answering before the manager's transcript is final, so the turn "ends" mid-reply.
+        if (this.paused || this.agentSpeaking) {
             return
         }
         this.waitingSinceMs = this.options.now()
@@ -52,8 +55,19 @@ export class ResponseWatchdog {
         }
     }
 
+    // A reply can outlast fatalAfterMs; only silence after the manager's turn counts. When the
+    // client goes quiet, it has answered whatever the manager said before or during its turn.
+    onAgentSpeaking(speaking: boolean): void {
+        const finishedSpeaking = this.agentSpeaking && !speaking
+        this.agentSpeaking = speaking
+        if (finishedSpeaking) {
+            this.waitingSinceMs = null
+            this.nudged = false
+        }
+    }
+
     check(): ResponseWatchdogDecision {
-        if (this.paused || this.waitingSinceMs === null || this.managerSpeaking) {
+        if (this.paused || this.waitingSinceMs === null || this.managerSpeaking || this.agentSpeaking) {
             return { kind: 'ok' }
         }
         const elapsed = this.options.now() - this.waitingSinceMs

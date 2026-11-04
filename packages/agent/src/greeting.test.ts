@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { greetOnManagerJoin, type GreetingOutcome } from './greeting.js'
+import { greetOnManagerJoin, promptOpening, type GreetingOutcome } from './greeting.js'
+import { GEMINI_OPENING_INSTRUCTION, GPT_LIVE_OPENING_INSTRUCTION } from './runtime-constants.js'
+import { ServerInitiatedSpeech } from './speech-prompt.js'
 
 function never(): Promise<never> {
     return new Promise(() => undefined)
@@ -97,3 +99,45 @@ describe('greetOnManagerJoin', () => {
         expect(order).toEqual(['joined', 'greeted'])
     })
 })
+
+describe('promptOpening', () => {
+    function recorder(): {
+        asked: (string | undefined)[]
+        directed: string[]
+        promptSpeech: (instruction: string | undefined) => ServerInitiatedSpeech
+        directSpeech: (instruction: string) => ServerInitiatedSpeech
+    } {
+        const asked: (string | undefined)[] = []
+        const directed: string[] = []
+        return {
+            asked,
+            directed,
+            promptSpeech: (instruction) => {
+                asked.push(instruction)
+                return new ServerInitiatedSpeech(1)
+            },
+            directSpeech: (instruction) => {
+                directed.push(instruction)
+                return new ServerInitiatedSpeech(1)
+            },
+        }
+    }
+
+    test('GPT-Live is directed with an opening that leaves room for a manager already talking', () => {
+        const calls = recorder()
+        promptOpening({ provider: 'openai', promptSpeech: calls.promptSpeech, directSpeech: calls.directSpeech })
+
+        expect(calls.directed).toEqual([GPT_LIVE_OPENING_INSTRUCTION])
+        expect(calls.asked).toEqual([])
+    })
+
+    test('other models are still asked, Gemini with its own opening', () => {
+        const calls = recorder()
+        promptOpening({ provider: 'openai', promptSpeech: calls.promptSpeech, directSpeech: null })
+        promptOpening({ provider: 'gemini', promptSpeech: calls.promptSpeech, directSpeech: null })
+
+        expect(calls.asked).toEqual([undefined, GEMINI_OPENING_INSTRUCTION])
+        expect(calls.directed).toEqual([])
+    })
+})
+

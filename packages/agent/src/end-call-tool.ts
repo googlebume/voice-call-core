@@ -110,7 +110,7 @@ async function playedOut(playout: Promise<void>, sessionId: string, stage: strin
 
 export function createEndCallTool(
     options: EndCallToolOptions,
-): llm.FunctionTool<{ outcome: z.infer<typeof outcomeSchema> }, unknown, string> {
+): llm.AnonFunctionTool<{ outcome: z.infer<typeof outcomeSchema> }, unknown, string> {
     const locale = options.locale ?? AGENT_LOCALE_DEFAULT
     const unfinishedInstructions =
         UNFINISHED_CLOSING_INSTRUCTIONS[locale] ?? UNFINISHED_CLOSING_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]

@@ -188,4 +188,38 @@ describe('ResponseWatchdog', () => {
         time.advance(60_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
+
+    // GPT-Live відповідає раніше, ніж фіналізує транскрипт менеджера: кінець його ходу
+    // приходить, коли клієнт уже говорить. Довга відповідь не є мовчанням моделі.
+    test('кінець ходу менеджера посеред мовлення клієнта не запускає відлік', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onAgentSpeaking(true)
+        time.advance(500)
+        watchdog.onManagerTurnEnded()
+        time.advance(15_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+        watchdog.onAgentSpeaking(false)
+        time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
+
+    test('поки клієнт говорить, відлік не досягає fatal', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onManagerTurnEnded()
+        time.advance(1_000)
+        watchdog.onAgentSpeaking(true)
+        time.advance(30_000)
+        expect(watchdog.check()).toEqual({ kind: 'ok' })
+    })
+
+    test('перехід у thinking без мовлення не скидає відлік мертвої моделі', () => {
+        const time = clock(0)
+        const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
+        watchdog.onManagerTurnEnded()
+        watchdog.onAgentSpeaking(false)
+        time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs)
+        expect(watchdog.check()).toEqual({ kind: 'fatal' })
+    })
 })

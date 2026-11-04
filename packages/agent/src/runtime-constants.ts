@@ -50,6 +50,13 @@ export const GREETING_MEDIA_SETTLE_MS = 1_250
 // track alive long enough for the greeting to be heard.
 export const GEMINI_OPENING_INSTRUCTION =
     'Почни розмову природним привітанням щонайменше з двох коротких речень. Не обмежуйся одним словом «Алло». Одразу після привітання запроси менеджера говорити.'
+// GPT-Live hears the line itself, while the worker learns the manager spoke only from a transcript
+// that lags by a second. The plugin's own ask tells the model not to wait for the caller, which made
+// it answer "Алло" over a manager who had already started; this leaves the choice to the model.
+export const GPT_LIVE_OPENING_INSTRUCTION =
+    'The phone has just been picked up. If the caller has not said anything yet, answer briefly and ' +
+    'neutrally, the way your character card says. If the caller has already started speaking, do not ' +
+    'greet and do not talk over them: let them finish, then respond to what they actually said.'
 export const GEMINI_INTERRUPTED_REPLY_INSTRUCTION =
     'Твоя попередня усна репліка не дійшла до співрозмовника через технічне переривання. Коротко договори або повтори її по суті однією природною фразою. Не згадуй технічну проблему, не називай інструменти й не став нового питання.'
 

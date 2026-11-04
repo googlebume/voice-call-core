@@ -74,7 +74,7 @@ export function formatLookupResult(
     return messages.unavailable
 }
 
-export function createKbLookupTool(options: KbToolOptions): llm.FunctionTool<
+export function createKbLookupTool(options: KbToolOptions): llm.AnonFunctionTool<
     { query: string },
     unknown,
     string

@@ -68,6 +68,8 @@ export interface PromptSpeechController {
         instructions: string | undefined,
         options?: { allowInterruptions?: boolean; toolChoice?: 'none' },
     ) => PromptedSpeech
+    /** A stage direction the model acts on in its own time - GPT-Live only, `null` elsewhere. */
+    direct: ((instruction: string) => PromptedSpeech) | null
     onAgentState: (state: voice.AgentState) => void
 }
 
@@ -77,7 +79,27 @@ export function createPromptSpeechController(
     sessionId: string,
 ): PromptSpeechController {
     const serverInitiatedSpeeches = new Set<ServerInitiatedSpeech>()
+    const track = (speech: ServerInitiatedSpeech): ServerInitiatedSpeech => {
+        serverInitiatedSpeeches.add(speech)
+        void speech.waitForPlayout().then(() => {
+            serverInitiatedSpeeches.delete(speech)
+        })
+        return speech
+    }
+    const sendCommentary = realtime.sendCommentary
     return {
+        direct:
+            sendCommentary === null
+                ? null
+                : (instruction: string): PromptedSpeech => {
+                      const speech = new ServerInitiatedSpeech(PROMPTED_SPEECH_TIMEOUT_MS)
+                      if (!sendCommentary(stageDirection(instruction))) {
+                          log.warn('stage direction is not available yet', { session_id: sessionId })
+                          speech.interrupt()
+                          return speech
+                      }
+                      return track(speech)
+                  },
         prompt: (
             instructions,
             options: { allowInterruptions?: boolean; toolChoice?: 'none' } = {},
@@ -98,11 +120,7 @@ export function createPromptSpeechController(
                 speech.interrupt()
                 return speech
             }
-            serverInitiatedSpeeches.add(speech)
-            void speech.waitForPlayout().then(() => {
-                serverInitiatedSpeeches.delete(speech)
-            })
-            return speech
+            return track(speech)
         },
         onAgentState: (state): void => {
             for (const speech of serverInitiatedSpeeches) {
