@@ -304,12 +304,92 @@ func TestSIPSourceCallsNoForbiddenMethod(t *testing.T) {
 	}
 	forbidden := []string{
 		"CreateSIPInboundTrunk", "UpdateSIPInboundTrunk", "CreateSIPDispatchRule", "UpdateSIPDispatchRule",
-		"DeleteSIPDispatchRule", "DeleteSIPTrunk", "ListSIPTrunk", "ListSIPInboundTrunk", "ListSIPOutboundTrunk",
+		"DeleteSIPDispatchRule", "DeleteSIPTrunk", "ListSIPTrunk(", "ListSIPInboundTrunk",
 		"ListSIPDispatchRule", "GetSIPInboundTrunk", "TransferSIPParticipant",
 	}
 	for _, name := range forbidden {
 		if strings.Contains(string(source), name) {
 			t.Fatalf("sip.go references the forbidden method %s", name)
 		}
+	}
+	if count := strings.Count(string(source), ".ListSIPOutboundTrunk("); count != 1 {
+		t.Fatalf("ListSIPOutboundTrunk calls = %d, want only the read-only probe", count)
+	}
+}
+
+func TestCreateParticipantMarksPlatformFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		failure *twirpFailure
+		want    bool
+	}{
+		{name: "unavailable", failure: &twirpFailure{status: 503, code: "unavailable", msg: "no response from servers"}, want: true},
+		{name: "internal", failure: &twirpFailure{status: 500, code: "internal", msg: "media failure"}, want: true},
+		{name: "deadline code", failure: &twirpFailure{status: 504, code: "deadline_exceeded", msg: "sip service timeout"}, want: true},
+		{name: "unavailable with sip status", failure: &twirpFailure{status: 503, code: "unavailable", msg: "call failed", meta: map[string]string{"sip_status_code": "503"}}, want: false},
+		{name: "unavailable with last response", failure: &twirpFailure{status: 503, code: "unavailable", msg: "sip call failed: last response 486 Busy"}, want: false},
+		{name: "invalid argument", failure: &twirpFailure{status: 400, code: "invalid_argument", msg: "bad trunk"}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, server := newFakeSIPServer(t, map[string]func([]byte) (proto.Message, *twirpFailure){
+				"CreateSIPParticipant": func([]byte) (proto.Message, *twirpFailure) { return nil, tt.failure },
+			})
+			err := NewSIPClient(testSIPConfig(server.URL)).CreateParticipant(context.Background(), SIPCallInput{TrunkID: "ST_1", CallTo: "+380501112233", Room: "r"})
+			var callErr *SIPCallError
+			if !errors.As(err, &callErr) {
+				t.Fatalf("err = %v, want *SIPCallError", err)
+			}
+			if callErr.PlatformUnavailable != tt.want {
+				t.Fatalf("platform unavailable = %v, want %v (%v)", callErr.PlatformUnavailable, tt.want, err)
+			}
+		})
+	}
+}
+
+func TestCreateParticipantConnectionErrorIsPlatformFailure(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	err := NewSIPClient(testSIPConfig(server.URL)).CreateParticipant(context.Background(), SIPCallInput{TrunkID: "ST_1", CallTo: "+380501112233", Room: "r"})
+	var callErr *SIPCallError
+	if !errors.As(err, &callErr) || !callErr.PlatformUnavailable || callErr.StatusCode != 0 {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+func TestProbeSIPListsOnlyOutboundTrunks(t *testing.T) {
+	var got *lkproto.ListSIPOutboundTrunkRequest
+	fake, server := newFakeSIPServer(t, map[string]func([]byte) (proto.Message, *twirpFailure){
+		"ListSIPOutboundTrunk": func(body []byte) (proto.Message, *twirpFailure) {
+			got = &lkproto.ListSIPOutboundTrunkRequest{}
+			if err := proto.Unmarshal(body, got); err != nil {
+				return nil, &twirpFailure{status: 400, code: "malformed", msg: err.Error()}
+			}
+			return &lkproto.ListSIPOutboundTrunkResponse{}, nil
+		},
+	})
+	client := NewSIPClient(testSIPConfig(server.URL))
+	if err := client.ProbeSIP(context.Background(), "ST_1"); err != nil {
+		t.Fatalf("ProbeSIP: %v", err)
+	}
+	if methods := fake.methods(); len(methods) != 1 || methods[0] != "ListSIPOutboundTrunk" {
+		t.Fatalf("methods = %v", methods)
+	}
+	if ids := got.GetTrunkIds(); len(ids) != 1 || ids[0] != "ST_1" {
+		t.Fatalf("trunk ids = %v", ids)
+	}
+}
+
+func TestProbeSIPReportsUnavailable(t *testing.T) {
+	_, server := newFakeSIPServer(t, map[string]func([]byte) (proto.Message, *twirpFailure){
+		"ListSIPOutboundTrunk": func([]byte) (proto.Message, *twirpFailure) {
+			return nil, &twirpFailure{status: 503, code: "unavailable", msg: "no response from servers"}
+		},
+	})
+	if err := NewSIPClient(testSIPConfig(server.URL)).ProbeSIP(context.Background(), "ST_1"); !errors.Is(err, ErrSIPUnavailable) {
+		t.Fatalf("err = %v, want ErrSIPUnavailable", err)
+	}
+	if err := (NoopSIPClient{}).ProbeSIP(context.Background(), "ST_1"); !errors.Is(err, ErrSIPUnavailable) {
+		t.Fatalf("noop err = %v", err)
 	}
 }

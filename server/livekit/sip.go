@@ -12,6 +12,7 @@ import (
 
 	"github.com/livekit/protocol/auth"
 	lkproto "github.com/livekit/protocol/livekit"
+	"github.com/twitchtv/twirp"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -24,6 +25,7 @@ const (
 
 	sipStatusMetaKey  = "sip_status_code"
 	sipRequestTimeout = 10 * time.Second
+	sipProbeTimeout   = 5 * time.Second
 	sipTokenTTL       = 10 * time.Minute
 	sipRedacted       = "[redacted]"
 )
@@ -52,8 +54,9 @@ type SIPCallInput struct {
 }
 
 type SIPCallError struct {
-	StatusCode int
-	Message    string
+	StatusCode          int
+	Message             string
+	PlatformUnavailable bool
 }
 
 func (e *SIPCallError) Error() string {
@@ -66,6 +69,7 @@ func (e *SIPCallError) Error() string {
 type SIPClient interface {
 	EnsureOutboundTrunk(ctx context.Context, in OutboundTrunkInput) (string, error)
 	CreateParticipant(ctx context.Context, in SIPCallInput) error
+	ProbeSIP(ctx context.Context, trunkID string) error
 }
 
 type NoopSIPClient struct{}
@@ -75,6 +79,10 @@ func (NoopSIPClient) EnsureOutboundTrunk(context.Context, OutboundTrunkInput) (s
 }
 
 func (NoopSIPClient) CreateParticipant(context.Context, SIPCallInput) error {
+	return ErrSIPUnavailable
+}
+
+func (NoopSIPClient) ProbeSIP(context.Context, string) error {
 	return ErrSIPUnavailable
 }
 
@@ -185,6 +193,19 @@ func (c *LiveKitSIPClient) CreateParticipant(ctx context.Context, in SIPCallInpu
 	return nil
 }
 
+func (c *LiveKitSIPClient) ProbeSIP(ctx context.Context, trunkID string) error {
+	ctx, cancel := context.WithTimeout(ctx, sipProbeTimeout)
+	defer cancel()
+	request := &lkproto.ListSIPOutboundTrunkRequest{}
+	if trunkID != "" {
+		request.TrunkIds = []string{trunkID}
+	}
+	if _, err := c.client().ListSIPOutboundTrunk(ctx, request); err != nil {
+		return fmt.Errorf("%w: list outbound trunks: %v", ErrSIPUnavailable, err)
+	}
+	return nil
+}
+
 func (c *LiveKitSIPClient) client() lkproto.SIP {
 	return lkproto.NewSIPProtobufClient(c.baseURL, &sipAuthInjector{
 		inner:     c.transport,
@@ -228,19 +249,15 @@ func sipTransport(value string) (lkproto.SIPTransport, lkproto.SIPMediaEncryptio
 	}
 }
 
-type twirpMetaError interface {
-	error
-	Meta(key string) string
-}
-
 func sipCallError(ctx context.Context, err error) *SIPCallError {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return &SIPCallError{StatusCode: 408, Message: "request timeout"}
 	}
 	message := err.Error()
-	var metaErr twirpMetaError
-	if errors.As(err, &metaErr) {
-		if code, convErr := strconv.Atoi(strings.TrimSpace(metaErr.Meta(sipStatusMetaKey))); convErr == nil && code > 0 {
+	var twirpErr twirp.Error
+	isTwirp := errors.As(err, &twirpErr)
+	if isTwirp {
+		if code, convErr := strconv.Atoi(strings.TrimSpace(twirpErr.Meta(sipStatusMetaKey))); convErr == nil && code > 0 {
 			return &SIPCallError{StatusCode: code, Message: message}
 		}
 	}
@@ -249,7 +266,16 @@ func sipCallError(ctx context.Context, err error) *SIPCallError {
 			return &SIPCallError{StatusCode: code, Message: message}
 		}
 	}
-	return &SIPCallError{StatusCode: 0, Message: message}
+	return &SIPCallError{Message: message, PlatformUnavailable: !isTwirp || platformErrorCode(twirpErr.Code())}
+}
+
+func platformErrorCode(code twirp.ErrorCode) bool {
+	switch code {
+	case twirp.Unavailable, twirp.Internal, twirp.DeadlineExceeded:
+		return true
+	default:
+		return false
+	}
 }
 
 func isSIPNotFound(err error) bool {
