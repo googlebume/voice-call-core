@@ -33,6 +33,7 @@ export interface ControlHandlerOptions {
     onDetached: () => void
     onPauseChanged?: (paused: boolean) => void
     managerLeftRetry?: EventRetryOptions
+    acceptsControl?: boolean
 }
 
 export class ControlHandler {
@@ -48,6 +49,7 @@ export class ControlHandler {
     private readonly onDetached: () => void
     private readonly onPauseChanged: ((paused: boolean) => void) | null
     private readonly managerLeftRetry: EventRetryOptions
+    private readonly acceptsControl: boolean
     private attached = false
     private finished = false
     private pacingTimer: ReturnType<typeof setInterval> | null = null
@@ -66,6 +68,7 @@ export class ControlHandler {
         this.onDetached = options.onDetached
         this.onPauseChanged = options.onPauseChanged ?? null
         this.managerLeftRetry = options.managerLeftRetry ?? { backoffMs: MANAGER_LEFT_REPORT_BACKOFF_MS }
+        this.acceptsControl = options.acceptsControl ?? true
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -161,7 +164,7 @@ export class ControlHandler {
     }
 
     attach(): void {
-        if (this.attached) {
+        if (this.attached || !this.acceptsControl) {
             return
         }
         this.attached = true

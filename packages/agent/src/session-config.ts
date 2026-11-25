@@ -6,8 +6,11 @@ import type { RealtimeProvider } from './realtime-model.js'
 
 export type GreetingMode = 'agent_first' | 'user_first'
 
+export type SessionChannel = 'browser' | 'phone' | 'line_check'
+
 export interface AgentSessionConfig {
     sessionId: string
+    channel: SessionChannel
     locale: AgentLocale
     systemPrompt: string
     realtimeModel: string
@@ -58,6 +61,7 @@ export interface KbLookupResult {
 }
 
 export type AgentEvent =
+    | { event: 'agent_ready'; occurred_at: string }
     | { event: 'started'; occurred_at: string }
     | {
           event: 'turn'
@@ -182,6 +186,10 @@ function isGreetingMode(value: unknown): value is GreetingMode {
     return value === 'agent_first' || value === 'user_first'
 }
 
+export function readSessionChannel(value: unknown): SessionChannel {
+    return value === 'phone' || value === 'line_check' ? value : 'browser'
+}
+
 function readBoolean(value: unknown, fallback: boolean): boolean {
     return typeof value === 'boolean' ? value : fallback
 }
@@ -289,6 +297,7 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
 
     return {
         sessionId: parsed.session_id,
+        channel: readSessionChannel(record['channel']),
         locale,
         systemPrompt: parsed.system_prompt,
         realtimeModel: parsed.realtime_model,
@@ -362,6 +371,7 @@ export async function fetchSessionConfig(
                 prompt_length: config.systemPrompt.length,
                 realtime_model: realtimeModel,
                 greeting_mode: config.greetingMode,
+                channel: config.channel,
                 kb_lookup_enabled: config.kbLookupEnabled,
             })
             return {

@@ -37,6 +37,7 @@ export function isManagerParticipant(participant: ParticipantLike): boolean {
 export interface ParticipantLike {
     identity: string
     info: { kind?: number }
+    attributes?: Readonly<Record<string, string>>
 }
 
 export interface ManagerPresenceHooks {
@@ -47,6 +48,7 @@ export interface ManagerPresenceHooks {
      * that arrives after a reconnect already put the manager back.
      */
     hasManager?: () => boolean
+    isManager?: (participant: ParticipantLike) => boolean
 }
 
 export interface ManagerPresenceHandlers {
@@ -62,9 +64,10 @@ export function managerPresenceHandlers(
     presence: ManagerPresence,
     hooks: ManagerPresenceHooks = {},
 ): ManagerPresenceHandlers {
+    const isManager = hooks.isManager ?? isManagerParticipant
     return {
         onParticipantDisconnected: (participant) => {
-            if (!isManagerParticipant(participant)) {
+            if (!isManager(participant)) {
                 return
             }
             if (hooks.hasManager?.()) {
@@ -74,7 +77,7 @@ export function managerPresenceHandlers(
             presence.left()
         },
         onParticipantConnected: (participant) => {
-            if (!isManagerParticipant(participant) || !presence.waiting) {
+            if (!isManager(participant) || !presence.waiting) {
                 return
             }
             hooks.onReturned?.()

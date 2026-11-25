@@ -39,6 +39,9 @@ import {
     interruptSpeechCreatedWhilePaused,
     mustSilenceWhilePaused,
 } from './pause-guard.js'
+import { runLineCheckJob } from './line-check-runtime.js'
+import { acceptsControlMessages, isPhoneChannel, schedulePhoneFirstWords } from './phone.js'
+import { attachCalleeHangup, startPhoneCallOrStop } from './phone-runtime.js'
 import { MANAGER_RELOAD_INPUT_OPTIONS, type ManagerPresence } from './presence.js'
 import { Publisher } from './publisher.js'
 import { createRealtimeSession, supportsContextOnlyInstructions } from './realtime-model.js'
@@ -108,6 +111,15 @@ export default defineAgent({
         if (sessionConfig === null) {
             return
         }
+        const channel = sessionConfig.channel
+        const phoneCall = isPhoneChannel(channel)
+        if (phoneCall && !(await startPhoneCallOrStop({ ctx, config, sessionId, channel }))) {
+            return
+        }
+        if (channel === 'line_check') {
+            await runLineCheckJob({ ctx, config, sessionConfig, sessionId })
+            return
+        }
 
         const { instructions: agentInstructions, realtime, session } = createRealtimeSession(
             sessionConfig,
@@ -160,14 +172,19 @@ export default defineAgent({
             onPauseChanged: (paused) => {
                 handlePauseChanged(paused)
             },
+            acceptsControl: acceptsControlMessages(channel),
         })
 
         // A browser is visible in the room before it has attached remote audio. Gemini's native
         // audio can start in that gap, leaving the opening turn text-only. The browser sends this
         // acknowledgement after `startAudio()`; the existing greeting timeout remains a fallback
         // for older browser builds that do not yet send it.
-        const greetingListener = createBrowserAudioReadyWaiter(ctx)
-        const waitForGreetingListener = greetingListener.waitForListener
+        const greetingListener = phoneCall ? null : createBrowserAudioReadyWaiter(ctx)
+        const waitForGreetingListener = greetingListener?.waitForListener ?? ((): Promise<void> => Promise.resolve())
+        const disposeGreetingListener = (): void => {
+            greetingListener?.dispose()
+        }
+        let cancelPhoneFirstWords = (): void => undefined
 
         let agentTurnCount = 0
         let farewellTimer: ReturnType<typeof setTimeout> | null = null
@@ -900,7 +917,7 @@ export default defineAgent({
         })
 
         let realtimeRecoveryTimer: ReturnType<typeof setInterval> | null = null
-        let presence!: ManagerPresence
+        let presence!: Pick<ManagerPresence, 'waiting' | 'stop'>
         let presenceAttached = false
         const clearRealtimeRecoveryTimer = (): void => {
             if (realtimeRecoveryTimer !== null) {
@@ -923,7 +940,8 @@ export default defineAgent({
                     presence.stop()
                 }
                 control.clearDurationTimer()
-                greetingListener.dispose()
+                cancelPhoneFirstWords()
+                disposeGreetingListener()
             },
             start: async () => {
                 await session.start({
@@ -953,16 +971,26 @@ export default defineAgent({
                     }
                 }, REALTIME_RECOVERY_CHECK_INTERVAL_MS)
 
-                presence = attachManagerPresence({
-                    room: ctx.room,
-                    sessionId,
-                    absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
-                    onAbsent: () => {
-                        // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
-                        // дедлайну - учень має шанс повернутись і договорити.
-                        control.detachSession()
-                    },
-                })
+                presence = phoneCall
+                    ? attachCalleeHangup({
+                          room: ctx.room,
+                          channel,
+                          sessionId,
+                          onHangup: () => {
+                              control.endSession('user_hangup')
+                          },
+                      })
+                    : attachManagerPresence({
+                          room: ctx.room,
+                          sessionId,
+                          absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
+                          channel,
+                          onAbsent: () => {
+                              // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
+                              // дедлайну - учень має шанс повернутись і договорити.
+                              control.detachSession()
+                          },
+                      })
                 presenceAttached = true
                 const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
                 control.setPacingTimer(pacingTimer)
@@ -1012,11 +1040,27 @@ export default defineAgent({
 
                 // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
                 // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.
-                if (sessionConfig.isResume) {
+                if (!phoneCall && sessionConfig.isResume) {
                     reportManagerReturned(config, sessionId)
                 }
 
-                if (sessionConfig.isResume) {
+                if (phoneCall) {
+                    cancelPhoneFirstWords = schedulePhoneFirstWords({
+                        hasCalleeSpoken: () => managerHasSpoken,
+                        sendFirstLine: () => {
+                            startAgentFirstGreeting({
+                                session,
+                                sessionId,
+                                provider: realtime.provider,
+                                promptSpeech,
+                                directSpeech: promptSpeechController.direct,
+                                waitForListener: () => Promise.resolve(),
+                                hasManagerSpoken: () => managerHasSpoken,
+                                settleMs: 0,
+                            })
+                        },
+                    })
+                } else if (sessionConfig.isResume) {
                     // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер
                     // підписався на трек, іде в порожнечу - людина бачить екран дзвінка, де клієнт
                     // мовчить, хоча агент "уже сказав".
@@ -1027,7 +1071,7 @@ export default defineAgent({
                     })
                 }
 
-                if (sessionConfig.greetingMode === 'agent_first' && !sessionConfig.isResume) {
+                if (!phoneCall && sessionConfig.greetingMode === 'agent_first' && !sessionConfig.isResume) {
                     startAgentFirstGreeting({
                         session,
                         sessionId,
@@ -1043,7 +1087,7 @@ export default defineAgent({
                     ctx,
                     config,
                     sessionId,
-                    disposeGreeting: greetingListener.dispose,
+                    disposeGreeting: disposeGreetingListener,
                     stopResources: () => {
                         silence.disarm()
                         clearFarewellTimer()
@@ -1051,6 +1095,7 @@ export default defineAgent({
                         clearRealtimeRecoveryTimer()
                         presence.stop()
                         control.clearDurationTimer()
+                        cancelPhoneFirstWords()
                     },
                     isEnded: () => lifecycle.ended,
                     isDetached: () => lifecycle.isDetached,

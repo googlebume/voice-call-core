@@ -66,14 +66,14 @@ export function createBrowserAudioReadyWaiter(ctx: JobContext): BrowserAudioRead
     })
     const onBrowserAudioReady = (
         _payload: Uint8Array,
-        participant?: Parameters<typeof isManagerParticipant>[0],
+        participant?: ParticipantLike,
         _kind?: unknown,
         topic?: string,
     ): void => {
         if (
             topic !== VOICE_TOPIC_BROWSER_READY ||
             participant === undefined ||
-            !isManagerParticipant(participant)
+            !isCalleeParticipant(participant, 'browser')
         ) {
             return
         }
@@ -105,6 +105,7 @@ interface AgentFirstGreetingOptions {
     directSpeech: ((instruction: string) => PromptedSpeech) | null
     waitForListener: () => Promise<void>
     hasManagerSpoken: () => boolean
+    settleMs?: number
 }
 
 /** How the opening line is requested: a full-duplex model is directed, every other model asked. */
@@ -179,7 +180,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             greetWithRetry(1)
         },
         timeoutMs: GREETING_WAIT_TIMEOUT_MS,
-        settleMs: GREETING_MEDIA_SETTLE_MS,
+        settleMs: options.settleMs ?? GREETING_MEDIA_SETTLE_MS,
         onOutcome: (outcome) => {
             if (outcome === 'greeted') {
                 return
@@ -219,7 +220,8 @@ import { voice, type JobContext } from '@livekit/agents'
 import { RoomEvent } from '@livekit/rtc-node'
 import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
 import { log } from './logger.js'
-import { isManagerParticipant } from './presence.js'
+import { isCalleeParticipant } from './phone.js'
+import type { ParticipantLike } from './presence.js'
 import type { RealtimeProvider } from './realtime-model.js'
 import {
     GEMINI_OPENING_INSTRUCTION,
