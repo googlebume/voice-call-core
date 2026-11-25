@@ -4,6 +4,7 @@ import type { WorkerConfig } from './config.js'
 import { runLineCheck } from './line-check.js'
 import { log } from './logger.js'
 import { lineCheckInstruction } from './phone.js'
+import { createPhoneLineHangup } from './phone-runtime.js'
 import { MANAGER_RELOAD_INPUT_OPTIONS } from './presence.js'
 import { Publisher } from './publisher.js'
 import { createRealtimeSession } from './realtime-model.js'
@@ -35,6 +36,11 @@ export async function runLineCheckJob(options: LineCheckJobOptions): Promise<voi
     const controller = createPromptSpeechController(session, realtime, sessionId)
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (event) => {
         controller.onAgentState(event.newState)
+    })
+    const hangUpLine = createPhoneLineHangup({
+        sessionId,
+        deleteRoom: () => ctx.deleteRoom(),
+        closeRealtime: () => session.close(),
     })
     let started = false
     let ended = false
@@ -80,7 +86,10 @@ export async function runLineCheckJob(options: LineCheckJobOptions): Promise<voi
                     allowInterruptions: false,
                     toolChoice: 'none',
                 }),
-            postEnded,
+            postEnded: async (): Promise<void> => {
+                await hangUpLine('agent_hangup')
+                await postEnded()
+            },
             sleep,
         })
         log.info('line check finished', { session_id: sessionId })

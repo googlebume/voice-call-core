@@ -34,6 +34,9 @@ export interface ControlHandlerOptions {
     onPauseChanged?: (paused: boolean) => void
     managerLeftRetry?: EventRetryOptions
     acceptsControl?: boolean
+    /** Phone only: drops the line before any report, so the callee never waits on the reports. */
+    hangUpLine?: (reason: VoiceEndReason) => Promise<void>
+    turnFlushTimeoutMs?: number
 }
 
 export class ControlHandler {
@@ -50,6 +53,8 @@ export class ControlHandler {
     private readonly onPauseChanged: ((paused: boolean) => void) | null
     private readonly managerLeftRetry: EventRetryOptions
     private readonly acceptsControl: boolean
+    private readonly hangUpLine: ((reason: VoiceEndReason) => Promise<void>) | null
+    private readonly turnFlushTimeoutMs: number
     private attached = false
     private finished = false
     private endReport: Promise<unknown> = Promise.resolve()
@@ -70,6 +75,8 @@ export class ControlHandler {
         this.onPauseChanged = options.onPauseChanged ?? null
         this.managerLeftRetry = options.managerLeftRetry ?? { backoffMs: MANAGER_LEFT_REPORT_BACKOFF_MS }
         this.acceptsControl = options.acceptsControl ?? true
+        this.hangUpLine = options.hangUpLine ?? null
+        this.turnFlushTimeoutMs = options.turnFlushTimeoutMs ?? TURN_REPORT_FLUSH_TIMEOUT_MS
     }
 
     /** Full end flow: publish ended, report backend, leave the LiveKit job. */
@@ -98,15 +105,27 @@ export class ControlHandler {
             endedEvent.outcome = outcome
         }
         const beforeEnded = this.onBeforeEnded ?? (() => Promise.resolve())
-        this.endReport = Promise.all([
-            beforeEnded().catch((err: unknown) => {
-                log.warn('pre-ended hook failed', {
-                    session_id: this.sessionId,
-                    error: err instanceof Error ? err.message : String(err),
-                })
-            }),
-            this.tracker.waitForReports(TURN_REPORT_FLUSH_TIMEOUT_MS),
-        ])
+        const hangUp =
+            this.hangUpLine === null
+                ? Promise.resolve()
+                : this.hangUpLine(reason).catch((err: unknown) => {
+                      log.warn('phone line hang-up failed', {
+                          session_id: this.sessionId,
+                          error: err instanceof Error ? err.message : String(err),
+                      })
+                  })
+        this.endReport = hangUp
+            .then(() =>
+                Promise.all([
+                    beforeEnded().catch((err: unknown) => {
+                        log.warn('pre-ended hook failed', {
+                            session_id: this.sessionId,
+                            error: err instanceof Error ? err.message : String(err),
+                        })
+                    }),
+                    this.tracker.waitForReports(this.turnFlushTimeoutMs),
+                ]),
+            )
             .then(() =>
                 reportEvent(this.config, this.sessionId, endedEvent).catch((err: unknown) => {
                     log.warn('ended report failed', {

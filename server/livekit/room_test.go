@@ -63,3 +63,27 @@ func TestRoomNameEmptyMode(t *testing.T) {
 		t.Fatalf("RoomName(\"\") = %q, want %q", gotEmpty, want)
 	}
 }
+
+func TestSessionIDFromRoomName(t *testing.T) {
+	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
+	tests := []struct {
+		name   string
+		room   string
+		wantOK bool
+	}{
+		{name: "free room", room: RoomName("free", sessionID), wantOK: true},
+		{name: "course room", room: RoomName("course", sessionID), wantOK: true},
+		{name: "foreign prefix", room: "line-" + sessionID.String()},
+		{name: "no mode", room: "st-" + sessionID.String()},
+		{name: "broken id", room: "st-free-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6z"},
+		{name: "empty", room: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := SessionIDFromRoomName(tt.room)
+			if ok != tt.wantOK || (ok && got != sessionID) {
+				t.Fatalf("SessionIDFromRoomName(%q) = %v, %v", tt.room, got, ok)
+			}
+		})
+	}
+}

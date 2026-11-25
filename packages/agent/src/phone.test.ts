@@ -8,16 +8,21 @@ import { runLineCheck } from './line-check.js'
 import {
     LINE_CHECK_END_DELAY_MS,
     LINE_CHECK_SENTENCE,
-    PHONE_FIRST_WORDS_WAIT_MS,
+    PHONE_FIRST_LINE_MAX_HOLD_MS,
     PHONE_LINE_SETTLE_MS,
+    PhoneTiming,
     SIP_CALL_STATUS_ACTIVE,
     SIP_CALL_STATUS_ATTRIBUTE,
     acceptsControlMessages,
     isCallActive,
     isCalleeParticipant,
     isPhoneChannel,
-    schedulePhoneFirstWords,
+    prewarmsRealtime,
+    requestPhoneOpening,
+    startPhoneFirstLine,
 } from './phone.js'
+import { GEMINI_OPENING_INSTRUCTION, GREETING_RETRY_DELAY_MS } from './runtime-constants.js'
+import { ServerInitiatedSpeech } from './speech-prompt.js'
 import { attachCalleeHangup, awaitPhoneCallStart } from './phone-runtime.js'
 import type { ParticipantLike } from './presence.js'
 import { parseAgentConfig, type SessionChannel } from './session-config.js'
@@ -236,36 +241,172 @@ describe('W05 active call', () => {
     })
 })
 
-describe('W06 and W07 first words', () => {
-    test('W06 the callee speaks 1 s after started: no scripted first line', () => {
+describe('W06 and W07 first line (AC5, AC6)', () => {
+    interface FirstLineHarness {
+        timers: FakeTimers
+        requests: number
+        inputEnabled: boolean
+        inputLog: boolean[]
+        requested: number
+        line: ReturnType<typeof startPhoneFirstLine>
+    }
+
+    function startFirstLine(): FirstLineHarness {
         const timers = fakeTimers()
-        let spoken = false
-        const sendFirstLine = mock()
-        schedulePhoneFirstWords({ hasCalleeSpoken: () => spoken, sendFirstLine, ...timers })
-        timers.advance(1_000)
-        spoken = true
-        timers.advance(PHONE_FIRST_WORDS_WAIT_MS)
-        expect(sendFirstLine).not.toHaveBeenCalled()
+        const harness = {
+            timers,
+            requests: 0,
+            inputEnabled: true,
+            inputLog: [] as boolean[],
+            requested: 0,
+        } as FirstLineHarness
+        harness.line = startPhoneFirstLine({
+            sessionId: 's',
+            request: () => {
+                harness.requests += 1
+                return new ServerInitiatedSpeech(1)
+            },
+            setInputEnabled: (enabled) => {
+                harness.inputEnabled = enabled
+                harness.inputLog.push(enabled)
+            },
+            onRequested: () => {
+                harness.requested += 1
+            },
+            ...timers,
+        })
+        return harness
+    }
+
+    test('the first line is requested at once, with no wait for the callee', () => {
+        const harness = startFirstLine()
+        expect(harness.requests).toBe(1)
+        expect(harness.requested).toBe(1)
+        expect(harness.inputEnabled).toBe(false)
     })
 
-    test('W07 no speech for 2.5 s: the first line is sent one time', () => {
-        const timers = fakeTimers()
-        const sendFirstLine = mock()
-        schedulePhoneFirstWords({ hasCalleeSpoken: () => false, sendFirstLine, ...timers })
-        timers.advance(PHONE_FIRST_WORDS_WAIT_MS - 1)
-        expect(sendFirstLine).not.toHaveBeenCalled()
-        timers.advance(1)
-        timers.advance(10_000)
-        expect(sendFirstLine).toHaveBeenCalledTimes(1)
+    test('the opening is requested with interruptions disabled', () => {
+        const asked: { instruction: string | undefined; allowInterruptions: boolean | undefined }[] = []
+        const prompt = (
+            instruction: string | undefined,
+            options: { allowInterruptions?: boolean; toolChoice?: 'none' } = {},
+        ): ServerInitiatedSpeech => {
+            asked.push({ instruction, allowInterruptions: options.allowInterruptions })
+            return new ServerInitiatedSpeech(1)
+        }
+        requestPhoneOpening('openai', prompt)
+        requestPhoneOpening('gemini', prompt)
+        expect(asked).toEqual([
+            { instruction: undefined, allowInterruptions: false },
+            { instruction: GEMINI_OPENING_INSTRUCTION, allowInterruptions: false },
+        ])
     })
 
-    test('a cancelled wait sends nothing', () => {
+    test('a callee "Алло" during the first line is not heard, so it cannot trigger a second greeting', () => {
+        const harness = startFirstLine()
+        const heardByModel: string[] = []
+        const calleeSays = (text: string): void => {
+            if (harness.inputEnabled) {
+                heardByModel.push(text)
+            }
+        }
+        harness.line.onAgentState('thinking')
+        harness.line.onAgentState('speaking')
+        calleeSays('Алло')
+        harness.timers.advance(GREETING_RETRY_DELAY_MS * 3)
+        expect(heardByModel).toEqual([])
+        expect(harness.requests).toBe(1)
+
+        harness.line.onAgentState('listening')
+        expect(harness.inputEnabled).toBe(true)
+        calleeSays('Так, слухаю')
+        harness.timers.advance(PHONE_FIRST_LINE_MAX_HOLD_MS * 2)
+        expect(heardByModel).toEqual(['Так, слухаю'])
+        expect(harness.requests).toBe(1)
+        expect(harness.inputLog).toEqual([false, true])
+    })
+
+    test('no reply in time: one retry, then the callee is heard again at the hold limit', () => {
+        const harness = startFirstLine()
+        harness.timers.advance(GREETING_RETRY_DELAY_MS)
+        expect(harness.requests).toBe(2)
+        harness.timers.advance(GREETING_RETRY_DELAY_MS)
+        expect(harness.requests).toBe(2)
+        expect(harness.inputEnabled).toBe(false)
+        harness.timers.advance(PHONE_FIRST_LINE_MAX_HOLD_MS)
+        expect(harness.inputEnabled).toBe(true)
+        expect(harness.requested).toBe(1)
+    })
+
+    test('a disposed first line stops its timers and does not retry', () => {
+        const harness = startFirstLine()
+        harness.line.dispose()
+        harness.timers.advance(PHONE_FIRST_LINE_MAX_HOLD_MS)
+        expect(harness.requests).toBe(1)
+    })
+
+    test('a failed request opens the input at once', () => {
         const timers = fakeTimers()
-        const sendFirstLine = mock()
-        const cancel = schedulePhoneFirstWords({ hasCalleeSpoken: () => false, sendFirstLine, ...timers })
-        cancel()
-        timers.advance(PHONE_FIRST_WORDS_WAIT_MS)
-        expect(sendFirstLine).not.toHaveBeenCalled()
+        const inputLog: boolean[] = []
+        startPhoneFirstLine({
+            sessionId: 's',
+            request: () => {
+                throw new Error('session not running')
+            },
+            setInputEnabled: (enabled) => {
+                inputLog.push(enabled)
+            },
+            ...timers,
+        })
+        expect(inputLog).toEqual([false, true])
+    })
+})
+
+describe('pre-warm and timing (AC8, AC9)', () => {
+    test('only token-billed providers are pre-warmed', () => {
+        expect(prewarmsRealtime({ provider: 'openai', realtimeModel: 'gpt-realtime-2.1' })).toBe(true)
+        expect(prewarmsRealtime({ provider: 'gemini', realtimeModel: 'gemini-3.1-flash-live' })).toBe(true)
+        expect(prewarmsRealtime({ provider: 'openai', realtimeModel: 'gpt-live-1' })).toBe(false)
+    })
+
+    test('phone_timing logs each milestone once with the time since the answer', () => {
+        let now = 1_000
+        const lines: Record<string, unknown>[] = []
+        const timing = new PhoneTiming('s', true, () => now, (fields) => lines.push(fields))
+        timing.mark('realtime_ready')
+        now = 4_000
+        timing.mark('call_active')
+        now = 4_050
+        timing.mark('first_line_requested')
+        now = 4_900
+        timing.mark('first_agent_audio')
+        timing.mark('first_agent_audio')
+        expect(lines.map((line) => [line['event'], line['since_call_active_ms']])).toEqual([
+            ['realtime_ready', null],
+            ['call_active', 0],
+            ['first_line_requested', 50],
+            ['first_agent_audio', 900],
+        ])
+        expect(lines.every((line) => line['session_id'] === 's' && typeof line['at_ms'] === 'number')).toBe(true)
+    })
+
+    test('call_active is reported before the line settle', async () => {
+        const order: string[] = []
+        const room = fakeRoom()
+        room.participants.set('callee', sip(SIP_CALL_STATUS_ACTIVE))
+        const result = await awaitPhoneCallStart({
+            room: room.room,
+            channel: 'phone',
+            connect: () => Promise.resolve(),
+            postAgentReady: () => Promise.resolve(),
+            onShutdown: () => undefined,
+            onActive: () => order.push('active'),
+            sleep: async () => {
+                order.push('settle')
+            },
+        })
+        expect(result).toBe('active')
+        expect(order).toEqual(['active', 'settle'])
     })
 })
 

@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	WebhookEventEgressStarted = lkwebhook.EventEgressStarted
-	WebhookEventEgressUpdated = lkwebhook.EventEgressUpdated
-	WebhookEventEgressEnded   = lkwebhook.EventEgressEnded
+	WebhookEventEgressStarted   = lkwebhook.EventEgressStarted
+	WebhookEventEgressUpdated   = lkwebhook.EventEgressUpdated
+	WebhookEventEgressEnded     = lkwebhook.EventEgressEnded
+	WebhookEventParticipantLeft = lkwebhook.EventParticipantLeft
 )
 
 type WebhookVerifier interface {

@@ -83,6 +83,31 @@ func (s *RoomService) DeleteRoom(ctx context.Context, name string) error {
 	return nil
 }
 
+// RoomHasAgent reports whether an agent participant is in the room; a missing room is ErrRoomNotFound.
+func (s *RoomService) RoomHasAgent(ctx context.Context, name string) (bool, error) {
+	if strings.TrimSpace(name) == "" {
+		return false, fmt.Errorf("list participants: %w", ErrRoomNotFound)
+	}
+	client := s.client(&auth.VideoGrant{RoomAdmin: true, Room: name})
+	response, err := client.ListParticipants(ctx, &lkproto.ListParticipantsRequest{Room: name})
+	if err != nil {
+		if isRoomNotFound(err) {
+			return false, fmt.Errorf("list participants %s: %w", name, ErrRoomNotFound)
+		}
+		return false, fmt.Errorf("list participants %s: %w", name, errors.Join(ErrRoomServiceUnavailable, err))
+	}
+	for _, participant := range response.GetParticipants() {
+		if IsAgentParticipant(participant) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func IsAgentParticipant(participant *lkproto.ParticipantInfo) bool {
+	return participant != nil && participant.GetKind() == lkproto.ParticipantInfo_AGENT
+}
+
 func (s *RoomService) client(grant *auth.VideoGrant) lkproto.RoomService {
 	return lkproto.NewRoomServiceProtobufClient(s.baseURL, &roomAuthInjector{
 		inner:     s.transport,

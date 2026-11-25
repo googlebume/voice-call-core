@@ -246,9 +246,15 @@ func isEgressNotFound(err error) bool {
 		return false
 	}
 	message := strings.ToLower(err.Error())
+	// A phone call's room is deleted by the agent before the session ends, so the egress is
+	// already ending or complete when StopEgress arrives; LiveKit answers that with a failed
+	// precondition. The recording is fine in that case, it only needs to be followed.
 	return strings.Contains(message, "egress does not exist") ||
 		strings.Contains(message, "not_found") ||
-		strings.Contains(message, "requested egress does not exist")
+		strings.Contains(message, "requested egress does not exist") ||
+		strings.Contains(message, "cannot be stopped") ||
+		strings.Contains(message, "egress is not active") ||
+		strings.Contains(message, "failed_precondition")
 }
 
 var _ EgressClient = (*LiveKitEgressClient)(nil)

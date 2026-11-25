@@ -1,6 +1,7 @@
 import type { JobContext } from '@livekit/agents'
 import { RoomEvent, type Room } from '@livekit/rtc-node'
 import type { WorkerConfig } from './config.js'
+import type { VoiceEndReason } from './contracts.js'
 import { log } from './logger.js'
 import {
     ActiveCallWaiter,
@@ -20,6 +21,7 @@ export interface PhoneCallStartOptions {
     connect: () => Promise<void>
     postAgentReady: () => Promise<void>
     onShutdown: (callback: () => void) => void
+    onActive?: () => void
     settleMs?: number
     sleep?: (ms: number) => Promise<void>
 }
@@ -69,6 +71,7 @@ export async function awaitPhoneCallStart(options: PhoneCallStartOptions): Promi
         options.room.off(RoomEvent.Disconnected, onDisconnected)
         return result
     }
+    options.onActive?.()
     await (options.sleep ?? defaultSleep)(options.settleMs ?? PHONE_LINE_SETTLE_MS)
     options.room.off(RoomEvent.Disconnected, onDisconnected)
     return closedBy ?? 'active'
@@ -79,6 +82,7 @@ interface StartPhoneCallOptions {
     config: WorkerConfig
     sessionId: string
     channel: SessionChannel
+    onActive?: () => void
 }
 
 export async function startPhoneCallOrStop(options: StartPhoneCallOptions): Promise<boolean> {
@@ -86,6 +90,7 @@ export async function startPhoneCallOrStop(options: StartPhoneCallOptions): Prom
     const result = await awaitPhoneCallStart({
         room: ctx.room,
         channel,
+        ...(options.onActive === undefined ? {} : { onActive: options.onActive }),
         connect: () => ctx.connect(),
         postAgentReady: async (): Promise<void> => {
             const delivery = await reportEventWithRetry(
@@ -198,5 +203,75 @@ export function attachCalleeHangup(options: CalleeHangupOptions): CalleeHangupHa
             active = false
             detach()
         },
+    }
+}
+
+// The callee must not wait on a dead line for reports: hanging up gets a short, bounded slot.
+export const PHONE_HANGUP_TIMEOUT_MS = 2_000
+export const PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS = 3_000
+// Room deletion disconnects the job, whose shutdown then waits for the end report: hang-up,
+// the turn flush above and the ended report itself.
+export const PHONE_END_REPORT_WAIT_MS = 8_000
+
+type BoundedOutcome = 'done' | 'failed' | 'timeout'
+
+async function settleWithin(work: () => Promise<unknown>, ms: number): Promise<BoundedOutcome> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => {
+            resolve('timeout')
+        }, ms)
+    })
+    const finished = Promise.resolve()
+        .then(work)
+        .then(
+            () => 'done' as const,
+            () => 'failed' as const,
+        )
+    try {
+        return await Promise.race([finished, timedOut])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+interface PhoneLineHangupOptions {
+    sessionId: string
+    deleteRoom: () => Promise<void>
+    closeRealtime: () => Promise<void>
+    timeoutMs?: number
+}
+
+/**
+ * Hangs up the phone line from the agent's side: deleting the LiveKit room drops the SIP leg at
+ * once, and the realtime session stops with it. Never throws and never takes longer than the bound,
+ * so a LiveKit or provider hiccup cannot hold the end report or the shutdown.
+ */
+export function createPhoneLineHangup(options: PhoneLineHangupOptions): (reason: VoiceEndReason) => Promise<void> {
+    const timeoutMs = options.timeoutMs ?? PHONE_HANGUP_TIMEOUT_MS
+    let hangup: Promise<void> | null = null
+    return (reason: VoiceEndReason): Promise<void> => {
+        if (hangup !== null) {
+            return hangup
+        }
+        const startedAtMs = Date.now()
+        hangup = Promise.all([
+            settleWithin(options.closeRealtime, timeoutMs),
+            settleWithin(options.deleteRoom, timeoutMs),
+        ]).then(([realtime, room]) => {
+            const fields = {
+                session_id: options.sessionId,
+                end_reason: reason,
+                realtime_close: realtime,
+                room_delete: room,
+                duration_ms: Date.now() - startedAtMs,
+            }
+            if (realtime === 'done' && room === 'done') {
+                log.info('phone line hung up by the agent', fields)
+            } else {
+                log.warn('phone line hang-up incomplete, carrying on with the end', fields)
+            }
+        })
+        return hangup
     }
 }

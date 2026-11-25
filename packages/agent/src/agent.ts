@@ -3,6 +3,7 @@ import {
     voice,
     type JobContext,
 } from '@livekit/agents'
+import { ParticipantKind } from '@livekit/rtc-node'
 import { loadConfig } from './config.js'
 import { ControlHandler } from './control.js'
 import {
@@ -40,8 +41,23 @@ import {
     mustSilenceWhilePaused,
 } from './pause-guard.js'
 import { runLineCheckJob } from './line-check-runtime.js'
-import { acceptsControlMessages, isPhoneChannel, schedulePhoneFirstWords } from './phone.js'
-import { attachCalleeHangup, startPhoneCallOrStop } from './phone-runtime.js'
+import {
+    PhoneTiming,
+    acceptsControlMessages,
+    isPhoneChannel,
+    prewarmsRealtime,
+    requestPhoneOpening,
+    startPhoneFirstLine,
+    type PhoneFirstLine,
+} from './phone.js'
+import {
+    PHONE_END_REPORT_WAIT_MS,
+    PHONE_HANGUP_TIMEOUT_MS,
+    PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS,
+    attachCalleeHangup,
+    createPhoneLineHangup,
+    startPhoneCallOrStop,
+} from './phone-runtime.js'
 import { MANAGER_RELOAD_INPUT_OPTIONS, type ManagerPresence } from './presence.js'
 import { Publisher } from './publisher.js'
 import { createRealtimeSession, supportsContextOnlyInstructions } from './realtime-model.js'
@@ -113,7 +129,18 @@ export default defineAgent({
         }
         const channel = sessionConfig.channel
         const phoneCall = isPhoneChannel(channel)
-        if (phoneCall && !(await startPhoneCallOrStop({ ctx, config, sessionId, channel }))) {
+        // Token-billed providers open their session during ringing; the call itself still starts
+        // at the answer. Line checks keep their own short flow.
+        const prewarm = channel === 'phone' && prewarmsRealtime(sessionConfig)
+        const phoneTiming = channel === 'phone' ? new PhoneTiming(sessionId, prewarm) : null
+        const markCallActive = (): void => {
+            phoneTiming?.mark('call_active')
+        }
+        if (
+            phoneCall &&
+            !prewarm &&
+            !(await startPhoneCallOrStop({ ctx, config, sessionId, channel, onActive: markCallActive }))
+        ) {
             return
         }
         if (channel === 'line_check') {
@@ -127,8 +154,8 @@ export default defineAgent({
         )
         const reportUsageIfAny = createUsageReporter(session, realtime, config, sessionId)
         const hangupFloor = new HangupFloor(sessionConfig.locale)
-        const startedAtMs = Date.now()
-        const callClock = new CallClock(startedAtMs, () => Date.now())
+        let startedAtMs = Date.now()
+        let callClock = new CallClock(startedAtMs, () => Date.now())
         const publisher = new Publisher(
             ctx.room,
             startedAtMs,
@@ -173,6 +200,17 @@ export default defineAgent({
                 handlePauseChanged(paused)
             },
             acceptsControl: acceptsControlMessages(channel),
+            ...(phoneCall
+                ? {
+                      hangUpLine: createPhoneLineHangup({
+                          sessionId,
+                          deleteRoom: () => ctx.deleteRoom(),
+                          closeRealtime: () => session.close(),
+                          timeoutMs: PHONE_HANGUP_TIMEOUT_MS,
+                      }),
+                      turnFlushTimeoutMs: PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS,
+                  }
+                : {}),
         })
 
         // A browser is visible in the room before it has attached remote audio. Gemini's native
@@ -184,7 +222,7 @@ export default defineAgent({
         const disposeGreetingListener = (): void => {
             greetingListener?.dispose()
         }
-        let cancelPhoneFirstWords = (): void => undefined
+        let phoneFirstLine: PhoneFirstLine | null = null
 
         let agentTurnCount = 0
         let farewellTimer: ReturnType<typeof setTimeout> | null = null
@@ -727,6 +765,10 @@ export default defineAgent({
         })
 
         session.on(voice.AgentSessionEventTypes.AgentStateChanged, (event) => {
+            phoneFirstLine?.onAgentState(event.newState)
+            if (event.newState === 'speaking') {
+                phoneTiming?.mark('first_agent_audio')
+            }
             if (mustSilenceWhilePaused(callClock.isPaused(), event.newState)) {
                 interruptSpeechWhilePaused(event.newState)
             }
@@ -935,7 +977,7 @@ export default defineAgent({
                 presence.stop()
             }
             control.clearDurationTimer()
-            cancelPhoneFirstWords()
+            phoneFirstLine?.dispose()
         }
         const registerShutdown = (endReason: VoiceEndReason): void => {
             registerShutdownRuntime({
@@ -951,9 +993,10 @@ export default defineAgent({
                 publishEnded: (reason) => publisher.ended(reason),
                 reportUsage: reportUsageIfAny,
                 waitForEndReport: () => control.waitForEndReport(),
+                ...(phoneCall ? { timeoutMs: PHONE_END_REPORT_WAIT_MS } : {}),
             })
         }
-        if (phoneCall) {
+        const attachPhoneHangup = (): void => {
             presence = attachCalleeHangup({
                 room: ctx.room,
                 channel,
@@ -964,6 +1007,28 @@ export default defineAgent({
             })
             presenceAttached = true
             registerShutdown('user_hangup')
+        }
+        if (phoneCall && !prewarm) {
+            attachPhoneHangup()
+        }
+        // Answer time, not pre-warm time, is when the call starts: the hard floor, the closing clock
+        // and the interim transcript anchor all count from here.
+        const restartCallClock = (): void => {
+            startedAtMs = Date.now()
+            callClock = new CallClock(startedAtMs, () => Date.now())
+            publisher.markMediaStart()
+        }
+        const closeUnansweredSession = async (): Promise<void> => {
+            log.info('call was not answered, closing the pre-warmed realtime session', { session_id: sessionId })
+            await Promise.race([
+                session.close().catch((err: unknown) => {
+                    log.warn('pre-warmed realtime session close failed', {
+                        session_id: sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }),
+                new Promise<void>((resolve) => setTimeout(resolve, PHONE_HANGUP_TIMEOUT_MS)),
+            ])
         }
 
         await startCallOrEnd({
@@ -976,6 +1041,23 @@ export default defineAgent({
                 disposeGreetingListener()
             },
             start: async () => {
+                let callActive: Promise<boolean> | null = null
+                if (prewarm) {
+                    // Nothing from the line - ringback, early media - reaches the model before the
+                    // first line is spoken; startPhoneFirstLine opens the input afterwards.
+                    session.input.setAudioEnabled(false)
+                    await ctx.connect()
+                    callActive = startPhoneCallOrStop({ ctx, config, sessionId, channel, onActive: markCallActive }).catch(
+                        (err: unknown) => {
+                            log.error('phone call start failed during pre-warm', {
+                                session_id: sessionId,
+                                error: err instanceof Error ? err.message : String(err),
+                            })
+                            ctx.shutdown('call_not_active')
+                            return false
+                        },
+                    )
+                }
                 await session.start({
                     agent,
                     room: ctx.room,
@@ -984,9 +1066,20 @@ export default defineAgent({
                     // every refresh into a dead call; the absence window below decides that instead.
                     inputOptions: {
                         ...MANAGER_RELOAD_INPUT_OPTIONS,
+                        // Only the callee's SIP leg is the other side of a phone call.
+                        ...(phoneCall ? { participantKinds: [ParticipantKind.SIP] } : {}),
                     },
                 })
                 await ctx.connect()
+                phoneTiming?.mark('realtime_ready')
+                if (callActive !== null) {
+                    if (!(await callActive)) {
+                        await closeUnansweredSession()
+                        return
+                    }
+                    restartCallClock()
+                    attachPhoneHangup()
+                }
                 control.attach()
 
                 realtimeRecoveryTimer = setInterval(() => {
@@ -1059,9 +1152,25 @@ export default defineAgent({
                 // "started" and kicked off egress. Rebasing later by the first spoken turn
                 // confused dead air before anyone talks with recording lead-in and made every
                 // timecode land ~1s ahead of the audio in the player.
-                await reportSessionStarted(config, sessionId, publisher, {
+                const startedReport = reportSessionStarted(config, sessionId, publisher, {
                     shouldContinue: () => !lifecycle.ended && !lifecycle.isDetached && !callClock.isPaused(),
                 })
+                if (phoneCall) {
+                    // The callee is already on the line: the first line goes out in parallel with
+                    // "started" instead of waiting for egress to spin up.
+                    void startedReport
+                        .then(() => {
+                            phoneTiming?.mark('started_reported')
+                        })
+                        .catch((err: unknown) => {
+                            log.warn('started report failed', {
+                                session_id: sessionId,
+                                error: err instanceof Error ? err.message : String(err),
+                            })
+                        })
+                } else {
+                    await startedReport
+                }
 
                 // Дублює те, що оркестратор уже зробив, видаючи токен. Так і задумано: MarkReturned
                 // ідемпотентний, а дві незалежні точки страхують одна одну, якщо котрась не доїде.
@@ -1069,21 +1178,30 @@ export default defineAgent({
                     reportManagerReturned(config, sessionId)
                 }
 
-                if (phoneCall) {
-                    cancelPhoneFirstWords = schedulePhoneFirstWords({
-                        hasCalleeSpoken: () => managerHasSpoken,
-                        sendFirstLine: () => {
-                            startAgentFirstGreeting({
-                                session,
-                                sessionId,
-                                provider: realtime.provider,
-                                promptSpeech,
-                                directSpeech: promptSpeechController.direct,
-                                waitForListener: () => Promise.resolve(),
-                                hasManagerSpoken: () => managerHasSpoken,
-                                settleMs: 0,
-                            })
+                if (phoneCall && prewarm) {
+                    phoneFirstLine = startPhoneFirstLine({
+                        sessionId,
+                        request: () => requestPhoneOpening(realtime.provider, promptSpeech),
+                        setInputEnabled: (enabled) => {
+                            session.input.setAudioEnabled(enabled)
                         },
+                        onRequested: () => {
+                            phoneTiming?.mark('first_line_requested')
+                        },
+                    })
+                } else if (phoneCall) {
+                    // GPT-Live owns turn-taking itself: it is directed to open the call at once and
+                    // decides on its own whether a caller who has already spoken gets a greeting.
+                    phoneTiming?.mark('first_line_requested')
+                    startAgentFirstGreeting({
+                        session,
+                        sessionId,
+                        provider: realtime.provider,
+                        promptSpeech,
+                        directSpeech: promptSpeechController.direct,
+                        waitForListener: () => Promise.resolve(),
+                        hasManagerSpoken: () => managerHasSpoken,
+                        settleMs: 0,
                     })
                 } else if (sessionConfig.isResume) {
                     // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер

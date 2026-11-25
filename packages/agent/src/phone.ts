@@ -1,9 +1,19 @@
 import { ParticipantKind } from '@livekit/rtc-node'
+import { log, type LogFields } from './logger.js'
 import { isManagerParticipant, type ParticipantLike } from './presence.js'
-import type { SessionChannel } from './session-config.js'
+import { isGptLiveModel } from './realtime-capabilities.js'
+import type { RealtimeProvider } from './realtime-model.js'
+import {
+    GEMINI_OPENING_INSTRUCTION,
+    GREETING_MAX_ATTEMPTS,
+    GREETING_RETRY_DELAY_MS,
+} from './runtime-constants.js'
+import type { AgentSessionConfig, SessionChannel } from './session-config.js'
+import type { PromptedSpeech, PromptSpeechController } from './speech-prompt.js'
 
-export const PHONE_FIRST_WORDS_WAIT_MS = 2_500
 export const PHONE_LINE_SETTLE_MS = 300
+// Two greeting attempts and their playout fit well inside; past it the callee is heard regardless.
+export const PHONE_FIRST_LINE_MAX_HOLD_MS = 20_000
 export const LINE_CHECK_SENTENCE = 'Це тестовий дзвінок платформи Переконай. Лінія працює. До побачення.'
 export const LINE_CHECK_END_DELAY_MS = 1_000
 export const LINE_CHECK_SPEECH_MAX_MS = 15_000
@@ -39,36 +49,166 @@ export function lineCheckInstruction(sentence: string): string {
     return `Say exactly this sentence in Ukrainian, word for word, and nothing else: «${sentence}»`
 }
 
-export interface PhoneFirstWordsOptions {
-    hasCalleeSpoken: () => boolean
-    sendFirstLine: () => void
-    waitMs?: number
+/**
+ * A provider billed by tokens costs nothing while its session waits with the input muted, so it is
+ * opened during ringing. GPT-Live bills every connected second and keeps connecting after the answer.
+ */
+export function prewarmsRealtime(config: Pick<AgentSessionConfig, 'provider' | 'realtimeModel'>): boolean {
+    return config.provider === 'gemini' || !isGptLiveModel(config.realtimeModel)
+}
+
+/** Asks for the opening line so that a callee's overlapping "Алло" cannot cut it short. */
+export function requestPhoneOpening(provider: RealtimeProvider, prompt: PromptSpeechController['prompt']): PromptedSpeech {
+    return prompt(provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined, { allowInterruptions: false })
+}
+
+export interface PhoneFirstLineOptions {
+    sessionId: string
+    request: () => PromptedSpeech
+    setInputEnabled: (enabled: boolean) => void
+    onRequested?: () => void
+    retryAfterMs?: number
+    maxAttempts?: number
+    maxHoldMs?: number
     setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
     clearTimer?: (timer: ReturnType<typeof setTimeout>) => void
 }
 
-export function schedulePhoneFirstWords(options: PhoneFirstWordsOptions): () => void {
+export interface PhoneFirstLine {
+    onAgentState: (state: string) => void
+    dispose: () => void
+}
+
+/**
+ * Speaks the opening line the moment the call is active. The callee is not heard until that line
+ * has been spoken: an "Алло" over it would otherwise reach the model as a turn of its own and get a
+ * second greeting in reply. A retry is safe for the same reason - nothing the callee said can race it.
+ */
+export function startPhoneFirstLine(options: PhoneFirstLineOptions): PhoneFirstLine {
     const setTimer = options.setTimer ?? ((fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms))
     const clearTimer = options.clearTimer ?? ((timer: ReturnType<typeof setTimeout>): void => {
         clearTimeout(timer)
     })
-    let pending = true
-    const timer = setTimer(() => {
-        if (!pending) {
+    const maxAttempts = options.maxAttempts ?? GREETING_MAX_ATTEMPTS
+    let attempts = 0
+    let spoke = false
+    let done = false
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let holdTimer: ReturnType<typeof setTimeout> | null = null
+    const clearTimers = (): void => {
+        if (retryTimer !== null) {
+            clearTimer(retryTimer)
+            retryTimer = null
+        }
+        if (holdTimer !== null) {
+            clearTimer(holdTimer)
+            holdTimer = null
+        }
+    }
+    const release = (): void => {
+        if (done) {
             return
         }
-        pending = false
-        if (options.hasCalleeSpoken()) {
+        done = true
+        clearTimers()
+        options.setInputEnabled(true)
+    }
+    const attempt = (): void => {
+        attempts += 1
+        try {
+            options.request()
+        } catch (err: unknown) {
+            log.warn('phone first line request failed', {
+                session_id: options.sessionId,
+                attempt: attempts,
+                error: err instanceof Error ? err.message : String(err),
+            })
+            release()
             return
         }
-        options.sendFirstLine()
-    }, options.waitMs ?? PHONE_FIRST_WORDS_WAIT_MS)
-    return (): void => {
-        if (!pending) {
+        if (attempts === 1) {
+            options.onRequested?.()
+        }
+        retryTimer = setTimer(() => {
+            retryTimer = null
+            if (spoke || done) {
+                return
+            }
+            log.warn('phone first line produced no reply in time', { session_id: options.sessionId, attempt: attempts })
+            if (attempts < maxAttempts) {
+                attempt()
+            }
+        }, options.retryAfterMs ?? GREETING_RETRY_DELAY_MS)
+    }
+    options.setInputEnabled(false)
+    holdTimer = setTimer(() => {
+        holdTimer = null
+        if (!done) {
+            log.warn('phone first line did not finish in time, the callee is heard again', {
+                session_id: options.sessionId,
+            })
+        }
+        release()
+    }, options.maxHoldMs ?? PHONE_FIRST_LINE_MAX_HOLD_MS)
+    attempt()
+    return {
+        onAgentState: (state: string): void => {
+            if (done) {
+                return
+            }
+            if (state === 'speaking') {
+                spoke = true
+                return
+            }
+            if (spoke) {
+                release()
+            }
+        },
+        dispose: (): void => {
+            done = true
+            clearTimers()
+        },
+    }
+}
+
+export type PhoneTimingEvent =
+    | 'call_active'
+    | 'realtime_ready'
+    | 'first_line_requested'
+    | 'first_agent_audio'
+    | 'started_reported'
+
+/** One `phone_timing` log line per milestone, so the gap from the answer to the first word is measurable. */
+export class PhoneTiming {
+    private activeAtMs: number | null = null
+    private readonly seen = new Set<PhoneTimingEvent>()
+
+    constructor(
+        private readonly sessionId: string,
+        private readonly prewarmed: boolean,
+        private readonly now: () => number = Date.now,
+        private readonly write: (fields: LogFields) => void = (fields): void => {
+            log.info('phone_timing', fields)
+        },
+    ) {}
+
+    mark(event: PhoneTimingEvent): void {
+        if (this.seen.has(event)) {
             return
         }
-        pending = false
-        clearTimer(timer)
+        this.seen.add(event)
+        const atMs = this.now()
+        if (event === 'call_active') {
+            this.activeAtMs = atMs
+        }
+        this.write({
+            session_id: this.sessionId,
+            event,
+            at_ms: atMs,
+            at: new Date(atMs).toISOString(),
+            since_call_active_ms: this.activeAtMs === null ? null : atMs - this.activeAtMs,
+            prewarmed: this.prewarmed,
+        })
     }
 }
 

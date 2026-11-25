@@ -190,3 +190,86 @@ func TestDeleteRoom(t *testing.T) {
 		})
 	}
 }
+
+func TestRoomHasAgent(t *testing.T) {
+	t.Parallel()
+
+	participants := func(kinds ...lkproto.ParticipantInfo_Kind) func(t *testing.T, w http.ResponseWriter) {
+		return func(t *testing.T, w http.ResponseWriter) {
+			response := &lkproto.ListParticipantsResponse{}
+			for _, kind := range kinds {
+				response.Participants = append(response.Participants, &lkproto.ParticipantInfo{Identity: kind.String(), Kind: kind})
+			}
+			writeProto(t, w, response)
+		}
+	}
+	tests := []struct {
+		name    string
+		respond func(t *testing.T, w http.ResponseWriter)
+		want    bool
+		wantErr error
+	}{
+		{name: "agent present", respond: participants(lkproto.ParticipantInfo_SIP, lkproto.ParticipantInfo_AGENT), want: true},
+		{name: "only the callee", respond: participants(lkproto.ParticipantInfo_SIP, lkproto.ParticipantInfo_EGRESS)},
+		{name: "empty room", respond: participants()},
+		{
+			name: "room gone",
+			respond: func(t *testing.T, w http.ResponseWriter) {
+				writeTwirpError(t, w, http.StatusNotFound, "not_found", "requested room does not exist")
+			},
+			wantErr: ErrRoomNotFound,
+		},
+		{
+			name: "outage",
+			respond: func(t *testing.T, w http.ResponseWriter) {
+				writeTwirpError(t, w, http.StatusInternalServerError, "internal", "boom")
+			},
+			wantErr: ErrRoomServiceUnavailable,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotPath string
+			var gotGrant *auth.VideoGrant
+			var gotRequest lkproto.ListParticipantsRequest
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotGrant = roomGrant(t, r.Header.Get("Authorization"))
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read body: %v", err)
+					return
+				}
+				if err := proto.Unmarshal(body, &gotRequest); err != nil {
+					t.Errorf("unmarshal request: %v", err)
+					return
+				}
+				tt.respond(t, w)
+			}))
+			defer ts.Close()
+
+			rooms, err := NewRoomService(testEgressConfig(t, ts.URL))
+			if err != nil {
+				t.Fatalf("NewRoomService error: %v", err)
+			}
+			got, err := rooms.RoomHasAgent(context.Background(), "st-free-a")
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("RoomHasAgent error: %v", err)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("RoomHasAgent error = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("RoomHasAgent = %v, want %v", got, tt.want)
+			}
+			if !strings.HasSuffix(gotPath, "/twirp/livekit.RoomService/ListParticipants") || gotRequest.GetRoom() != "st-free-a" {
+				t.Fatalf("path = %q room = %q", gotPath, gotRequest.GetRoom())
+			}
+			if gotGrant == nil || !gotGrant.RoomAdmin || gotGrant.Room != "st-free-a" || gotGrant.RoomCreate {
+				t.Fatalf("grant = %+v, want room admin for the room", gotGrant)
+			}
+		})
+	}
+}

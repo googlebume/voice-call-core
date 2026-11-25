@@ -5,7 +5,7 @@ import type { WorkerConfig } from './config.js'
 import { ControlHandler } from './control.js'
 import { JobLifecycle } from './job-runtime.js'
 import { SIP_CALL_STATUS_ACTIVE, SIP_CALL_STATUS_ATTRIBUTE } from './phone.js'
-import { attachCalleeHangup } from './phone-runtime.js'
+import { PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS, attachCalleeHangup, createPhoneLineHangup } from './phone-runtime.js'
 import type { ParticipantLike } from './presence.js'
 import { registerShutdownRuntime } from './shutdown-runtime.js'
 
@@ -181,5 +181,105 @@ describe('phone hangup after the call is active', () => {
         })
         await settle()
         expect(harness.ended).toEqual([])
+    })
+})
+
+describe('agent-side hang-up of the phone line (AC10, AC11)', () => {
+    interface EndHarness {
+        order: string[]
+        flushTimeouts: number[]
+        control: ControlHandler
+    }
+
+    function startEnd(hangUpLine: (reason: string) => Promise<void>): EndHarness {
+        const order: string[] = []
+        const flushTimeouts: number[] = []
+        globalThis.fetch = mock(async (_url: string | URL | Request, init?: RequestInit) => {
+            if (typeof init?.body === 'string') {
+                const body = JSON.parse(init.body) as { event: string; end_reason?: string }
+                order.push(`report:${body.event}:${body.end_reason ?? ''}`)
+            }
+            return new Response('{}', { status: 200 })
+        }) as unknown as typeof globalThis.fetch
+        const lifecycle = new JobLifecycle('session-1')
+        const control = new ControlHandler({
+            room: new EventEmitter() as unknown as Room,
+            session: { interrupt: () => undefined } as never,
+            publisher: { ended: () => order.push('publish:ended'), state: () => undefined } as never,
+            tracker: {
+                setPaused: () => undefined,
+                waitForReports: (timeoutMs: number) => {
+                    flushTimeouts.push(timeoutMs)
+                    order.push('flush')
+                    return Promise.resolve()
+                },
+            } as never,
+            config: workerConfig,
+            sessionId: 'session-1',
+            ctx: {
+                shutdown: (reason: string) => {
+                    order.push(`shutdown:${reason}`)
+                },
+            } as never,
+            onEnded: lifecycle.markEnded,
+            onDetached: lifecycle.markDetached,
+            acceptsControl: false,
+            hangUpLine: async (reason) => {
+                order.push(`hangup:${reason}`)
+                await hangUpLine(reason)
+            },
+            turnFlushTimeoutMs: PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS,
+        })
+        return { order, flushTimeouts, control }
+    }
+
+    test('agent end: the line is dropped before the turn flush and the ended report', async () => {
+        const harness = startEnd(() => Promise.resolve())
+        harness.control.endSession('agent_hangup', 'deal')
+        await harness.control.waitForEndReport()
+        expect(harness.order).toEqual([
+            'publish:ended',
+            'hangup:agent_hangup',
+            'flush',
+            'report:ended:agent_hangup',
+            'shutdown:agent_hangup',
+        ])
+        expect(harness.flushTimeouts).toEqual([PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS])
+        expect(PHONE_TURN_REPORT_FLUSH_TIMEOUT_MS).toBeLessThanOrEqual(3_000)
+    })
+
+    test('a failed hang-up is logged and the end still reports and shuts down', async () => {
+        const harness = startEnd(() => Promise.reject(new Error('livekit down')))
+        harness.control.endSession('timeout', 'timeout')
+        await harness.control.waitForEndReport()
+        expect(harness.order.slice(-2)).toEqual(['report:ended:timeout', 'shutdown:timeout'])
+    })
+
+    test('the hang-up closes the realtime session and deletes the room, once', async () => {
+        const calls: string[] = []
+        const hangUp = createPhoneLineHangup({
+            sessionId: 's',
+            closeRealtime: async () => {
+                calls.push('close')
+            },
+            deleteRoom: async () => {
+                calls.push('delete')
+            },
+        })
+        await hangUp('user_hangup')
+        await hangUp('user_hangup')
+        expect(calls.sort()).toEqual(['close', 'delete'])
+    })
+
+    test('a hanging room deletion or session close never takes longer than the bound', async () => {
+        const hangUp = createPhoneLineHangup({
+            sessionId: 's',
+            closeRealtime: () => new Promise(() => undefined),
+            deleteRoom: () => Promise.reject(new Error('404')),
+            timeoutMs: 30,
+        })
+        const startedAt = Date.now()
+        await hangUp('agent_hangup')
+        expect(Date.now() - startedAt).toBeLessThan(500)
     })
 })
