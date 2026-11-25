@@ -926,21 +926,53 @@ export default defineAgent({
             }
         }
 
+        const stopCallResources = (): void => {
+            silence.disarm()
+            clearFarewellTimer()
+            clearManagerEndTimer()
+            clearRealtimeRecoveryTimer()
+            if (presenceAttached) {
+                presence.stop()
+            }
+            control.clearDurationTimer()
+            cancelPhoneFirstWords()
+        }
+        const registerShutdown = (endReason: VoiceEndReason): void => {
+            registerShutdownRuntime({
+                ctx,
+                config,
+                sessionId,
+                endReason,
+                disposeGreeting: disposeGreetingListener,
+                stopResources: stopCallResources,
+                isEnded: () => lifecycle.ended,
+                isDetached: () => lifecycle.isDetached,
+                markEnded: lifecycle.markEnded,
+                publishEnded: (reason) => publisher.ended(reason),
+                reportUsage: reportUsageIfAny,
+                waitForEndReport: () => control.waitForEndReport(),
+            })
+        }
+        if (phoneCall) {
+            presence = attachCalleeHangup({
+                room: ctx.room,
+                channel,
+                sessionId,
+                onHangup: () => {
+                    control.endSession('user_hangup')
+                },
+            })
+            presenceAttached = true
+            registerShutdown('user_hangup')
+        }
+
         await startCallOrEnd({
             sessionId,
             endWithError: () => {
                 control.endSession('error')
             },
             stopResources: () => {
-                silence.disarm()
-                clearFarewellTimer()
-                clearManagerEndTimer()
-                clearRealtimeRecoveryTimer()
-                if (presenceAttached) {
-                    presence.stop()
-                }
-                control.clearDurationTimer()
-                cancelPhoneFirstWords()
+                stopCallResources()
                 disposeGreetingListener()
             },
             start: async () => {
@@ -971,27 +1003,20 @@ export default defineAgent({
                     }
                 }, REALTIME_RECOVERY_CHECK_INTERVAL_MS)
 
-                presence = phoneCall
-                    ? attachCalleeHangup({
-                          room: ctx.room,
-                          channel,
-                          sessionId,
-                          onHangup: () => {
-                              control.endSession('user_hangup')
-                          },
-                      })
-                    : attachManagerPresence({
-                          room: ctx.room,
-                          sessionId,
-                          absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
-                          channel,
-                          onAbsent: () => {
-                              // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
-                              // дедлайну - учень має шанс повернутись і договорити.
-                              control.detachSession()
-                          },
-                      })
-                presenceAttached = true
+                if (!phoneCall) {
+                    presence = attachManagerPresence({
+                        room: ctx.room,
+                        sessionId,
+                        absenceGraceSeconds: sessionConfig.absenceGraceSeconds,
+                        channel,
+                        onAbsent: () => {
+                            // Раніше тут дзвінок завершувався. Тепер розмова лишається живою до свого
+                            // дедлайну - учень має шанс повернутись і договорити.
+                            control.detachSession()
+                        },
+                    })
+                    presenceAttached = true
+                }
                 const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
                 control.setPacingTimer(pacingTimer)
                 const endIfClosedByOrchestrator = createOrchestratorDeadlineProbe({
@@ -1083,26 +1108,9 @@ export default defineAgent({
                     })
                 }
 
-                registerShutdownRuntime({
-                    ctx,
-                    config,
-                    sessionId,
-                    disposeGreeting: disposeGreetingListener,
-                    stopResources: () => {
-                        silence.disarm()
-                        clearFarewellTimer()
-                        clearManagerEndTimer()
-                        clearRealtimeRecoveryTimer()
-                        presence.stop()
-                        control.clearDurationTimer()
-                        cancelPhoneFirstWords()
-                    },
-                    isEnded: () => lifecycle.ended,
-                    isDetached: () => lifecycle.isDetached,
-                    markEnded: lifecycle.markEnded,
-                    publishEnded: (reason) => publisher.ended(reason),
-                    reportUsage: reportUsageIfAny,
-                })
+                if (!phoneCall) {
+                    registerShutdown('agent_hangup')
+                }
             },
         })
     },

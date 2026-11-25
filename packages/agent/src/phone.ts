@@ -9,6 +9,7 @@ export const LINE_CHECK_END_DELAY_MS = 1_000
 export const LINE_CHECK_SPEECH_MAX_MS = 15_000
 export const SIP_CALL_STATUS_ATTRIBUTE = 'sip.callStatus'
 export const SIP_CALL_STATUS_ACTIVE = 'active'
+export const SIP_CALL_STATUS_ENDED: ReadonlySet<string> = new Set(['hangup', 'disconnected'])
 
 export function isPhoneChannel(channel: SessionChannel): boolean {
     return channel === 'phone' || channel === 'line_check'
@@ -27,6 +28,11 @@ export function isCalleeParticipant(participant: ParticipantLike, channel: Sessi
 
 export function isCallActive(participant: ParticipantLike): boolean {
     return participant.attributes?.[SIP_CALL_STATUS_ATTRIBUTE] === SIP_CALL_STATUS_ACTIVE
+}
+
+export function isCallEnded(participant: ParticipantLike): boolean {
+    const status = participant.attributes?.[SIP_CALL_STATUS_ATTRIBUTE]
+    return status !== undefined && SIP_CALL_STATUS_ENDED.has(status)
 }
 
 export function lineCheckInstruction(sentence: string): string {

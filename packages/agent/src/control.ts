@@ -52,6 +52,7 @@ export class ControlHandler {
     private readonly acceptsControl: boolean
     private attached = false
     private finished = false
+    private endReport: Promise<unknown> = Promise.resolve()
     private pacingTimer: ReturnType<typeof setInterval> | null = null
     private closingTimer: ReturnType<typeof setInterval> | null = null
 
@@ -97,7 +98,7 @@ export class ControlHandler {
             endedEvent.outcome = outcome
         }
         const beforeEnded = this.onBeforeEnded ?? (() => Promise.resolve())
-        void Promise.all([
+        this.endReport = Promise.all([
             beforeEnded().catch((err: unknown) => {
                 log.warn('pre-ended hook failed', {
                     session_id: this.sessionId,
@@ -117,6 +118,10 @@ export class ControlHandler {
             .finally(() => {
                 this.ctx.shutdown(reason)
             })
+    }
+
+    waitForEndReport(): Promise<unknown> {
+        return this.endReport
     }
 
     /**

@@ -5,6 +5,7 @@ import { log } from './logger.js'
 import {
     ActiveCallWaiter,
     PHONE_LINE_SETTLE_MS,
+    isCallEnded,
     isCalleeParticipant,
     type ActiveCallWait,
 } from './phone.js'
@@ -123,38 +124,70 @@ export interface CalleeHangupHandle {
     stop: () => void
 }
 
+export type PhoneHangupSource = 'participant_left' | 'sip_hangup' | 'room_closed' | 'callee_missing'
+
 interface CalleeHangupOptions {
     room: Room
     channel: SessionChannel
     sessionId: string
-    onHangup: () => void
+    onHangup: (source: PhoneHangupSource) => void
 }
 
 export function attachCalleeHangup(options: CalleeHangupOptions): CalleeHangupHandle {
+    const { room, channel } = options
+    const calleeIdentities = new Set<string>()
+    for (const participant of room.remoteParticipants.values()) {
+        if (isCalleeParticipant(participant, channel)) {
+            calleeIdentities.add(participant.identity)
+        }
+    }
+    const isCallee = (participant: ParticipantLike): boolean =>
+        isCalleeParticipant(participant, channel) || calleeIdentities.has(participant.identity)
     let active = true
-    const onDisconnected = (participant: ParticipantLike): void => {
-        if (!active || !isCalleeParticipant(participant, options.channel)) {
+    const detach = (): void => {
+        room.off(RoomEvent.ParticipantDisconnected, onParticipantLeft)
+        room.off(RoomEvent.ParticipantAttributesChanged, onAttributes)
+        room.off(RoomEvent.Disconnected, onRoomClosed)
+    }
+    const hangup = (source: PhoneHangupSource): void => {
+        if (!active) {
             return
         }
         active = false
-        options.room.off(RoomEvent.ParticipantDisconnected, onDisconnected)
-        log.info('callee hung up', { session_id: options.sessionId })
-        options.onHangup()
+        detach()
+        log.info('callee hung up', { session_id: options.sessionId, source })
+        options.onHangup(source)
     }
-    options.room.on(RoomEvent.ParticipantDisconnected, onDisconnected)
+    const onParticipantLeft = (participant: ParticipantLike): void => {
+        if (isCallee(participant)) {
+            hangup('participant_left')
+        }
+    }
+    const onAttributes = (_changed: Record<string, string>, participant: ParticipantLike): void => {
+        if (!isCallee(participant)) {
+            return
+        }
+        calleeIdentities.add(participant.identity)
+        if (isCallEnded(participant)) {
+            hangup('sip_hangup')
+        }
+    }
+    const onRoomClosed = (): void => {
+        hangup('room_closed')
+    }
+    room.on(RoomEvent.ParticipantDisconnected, onParticipantLeft)
+    room.on(RoomEvent.ParticipantAttributesChanged, onAttributes)
+    room.on(RoomEvent.Disconnected, onRoomClosed)
     queueMicrotask(() => {
         if (!active) {
             return
         }
-        for (const participant of options.room.remoteParticipants.values()) {
-            if (isCalleeParticipant(participant, options.channel)) {
+        for (const participant of room.remoteParticipants.values()) {
+            if (isCalleeParticipant(participant, channel) && !isCallEnded(participant)) {
                 return
             }
         }
-        active = false
-        options.room.off(RoomEvent.ParticipantDisconnected, onDisconnected)
-        log.info('callee left before the session started', { session_id: options.sessionId })
-        options.onHangup()
+        hangup('callee_missing')
     })
     return {
         waiting: false,
@@ -163,7 +196,7 @@ export function attachCalleeHangup(options: CalleeHangupOptions): CalleeHangupHa
                 return
             }
             active = false
-            options.room.off(RoomEvent.ParticipantDisconnected, onDisconnected)
+            detach()
         },
     }
 }
