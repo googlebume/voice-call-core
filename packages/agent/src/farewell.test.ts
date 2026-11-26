@@ -17,6 +17,12 @@ describe('looksLikeFarewell', () => {
         expect(looksLikeFarewell('Сергію, ви що собі дозволяєте? Я з вами розмову закінчила. До побачення.')).toBe(true)
     })
 
+    test('detects an informal goodbye in uk', () => {
+        expect(looksLikeFarewell('Все, з тобою каші не звариш. Піду до інших. Бувай.')).toBe(true)
+        expect(looksLikeFarewell("Ну все, до зв'язку.")).toBe(true)
+        expect(looksLikeFarewell('Прощавай.')).toBe(true)
+    })
+
     test('ignores mid-call agreement without closing in uk', () => {
         expect(looksLikeFarewell('Домовились про зустріч у вівторок.')).toBe(false)
     })

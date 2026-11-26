@@ -39,9 +39,18 @@ export const FAREWELL_DICTIONARIES: Record<AgentLocale, FarewellDictionary> = {
             'на все добре',
             'гарного дня',
             'бувайте',
+            // The informal singular is what a rude or irritated client actually says on the phone.
+            'бувай',
+            'прощавай',
+            'прощавайте',
+            'до зустрічі',
+            'до звязку',
             'всього доброго',
             'всього найкращого',
             'дякую я подумаю',
+            // Russian farewells occur in Ukrainian calls and can be returned verbatim by STT.
+            'до свидания',
+            'всего доброго',
         ],
         agreement: ['домовились', 'надішліть', 'чекаю'],
         closing: ['дякую', 'гарного', 'бувайте', 'до побачення', 'на все добре'],

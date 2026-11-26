@@ -321,8 +321,11 @@ export default defineAgent({
             })
         }
 
-        // The model said goodbye without calling end_call. Cancellable: the manager
-        // may still be mid-thought, and then the call has to carry on.
+        // The model said goodbye without calling end_call. Once the client has said goodbye it hangs
+        // up: what the manager says afterwards does not call it off. On a phone line it used to -
+        // every "ну" or line noise transcribed after the goodbye cancelled the hangup, the silence
+        // prompts woke up and the client kept talking after its own "бувай". Only a pause or the
+        // end of the call stops it.
         const scheduleFarewellHangup = (): void => {
             clearFarewellTimer()
             farewellTimer = setTimeout(() => {
@@ -688,7 +691,6 @@ export default defineAgent({
         const latency = new LatencyTracker(session, sessionId)
 
         session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (event) => {
-            clearFarewellTimer()
             const transcript = realtime.pinsInputLanguage
                 ? event.transcript
                 : restoreManagerScript(event.transcript, sessionConfig.locale)
