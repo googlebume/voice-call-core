@@ -67,6 +67,7 @@ import { CallClock } from './call-clock.js'
 import { ClosingSupervisor, wrapUpInstruction } from './closing.js'
 import { extractQuestions } from './question-variety.js'
 import { RepetitionGuard } from './repetition.js'
+import { watchTurnForLoop } from './turn-loop.js'
 import { buildResumeChatContext } from './resume-context.js'
 import { createPromptSpeechController, type PromptedSpeech } from './speech-prompt.js'
 import { createResumeReaction } from './resume-reaction.js'
@@ -104,6 +105,23 @@ import {
     REALTIME_RECOVERY_CHECK_INTERVAL_MS,
     SILENT_RESPONSE_NUDGE_INSTRUCTION,
 } from './runtime-constants.js'
+
+/** An agent whose spoken turns are watched for an in-turn loop (see turn-loop.ts). */
+class LoopGuardedAgent extends voice.Agent {
+    constructor(
+        options: ConstructorParameters<typeof voice.Agent>[0],
+        private readonly onLoop: (turnText: string) => void,
+    ) {
+        super(options)
+    }
+
+    override async transcriptionNode(
+        ...args: Parameters<voice.Agent['transcriptionNode']>
+    ): ReturnType<voice.Agent['transcriptionNode']> {
+        const stream = await super.transcriptionNode(...args)
+        return stream === null ? null : watchTurnForLoop(stream, this.onLoop)
+    }
+}
 
 const config = loadConfig()
 
@@ -376,11 +394,23 @@ export default defineAgent({
         }
 
         const resumeContext = buildResumeChatContext(sessionConfig.history)
-        const agent = new voice.Agent({
-            instructions: agentInstructions,
-            tools,
-            ...(resumeContext === null ? {} : { chatCtx: resumeContext }),
-        })
+        const agent = new LoopGuardedAgent(
+            {
+                instructions: agentInstructions,
+                tools,
+                ...(resumeContext === null ? {} : { chatCtx: resumeContext }),
+            },
+            (turnText) => {
+                // The model repeats a sentence it has already said in this turn. Stop the turn here:
+                // the rest is the same words again. A farewell in it still ends the call through the
+                // usual ConversationItemAdded path, now with the cut text.
+                log.warn('agent turn started to repeat itself, interrupting it', {
+                    session_id: sessionId,
+                    turn_chars: turnText.length,
+                })
+                void session.interrupt()
+            },
+        )
 
         const repetitionGuard = new RepetitionGuard()
         // Questions get their own guard: they are short, near-identical when repeated, and worth

@@ -4,9 +4,9 @@ import { isManagerParticipant, type ParticipantLike } from './presence.js'
 import { isGptLiveModel } from './realtime-capabilities.js'
 import type { RealtimeProvider } from './realtime-model.js'
 import {
-    GEMINI_OPENING_INSTRUCTION,
     GREETING_MAX_ATTEMPTS,
     GREETING_RETRY_DELAY_MS,
+    PHONE_OPENING_INSTRUCTION,
 } from './runtime-constants.js'
 import type { AgentSessionConfig, SessionChannel } from './session-config.js'
 import type { PromptedSpeech, PromptSpeechController } from './speech-prompt.js'
@@ -57,9 +57,12 @@ export function prewarmsRealtime(config: Pick<AgentSessionConfig, 'provider' | '
     return config.provider === 'gemini' || !isGptLiveModel(config.realtimeModel)
 }
 
-/** Asks for the opening line so that a callee's overlapping "Алло" cannot cut it short. */
-export function requestPhoneOpening(provider: RealtimeProvider, prompt: PromptSpeechController['prompt']): PromptedSpeech {
-    return prompt(provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined, { allowInterruptions: false })
+/**
+ * Asks for the opening line so that a callee's overlapping "Алло" cannot cut it short. The client
+ * dialed, so it opens with who it is and why it calls, whatever the provider.
+ */
+export function requestPhoneOpening(_provider: RealtimeProvider, prompt: PromptSpeechController['prompt']): PromptedSpeech {
+    return prompt(PHONE_OPENING_INSTRUCTION, { allowInterruptions: false })
 }
 
 export interface PhoneFirstLineOptions {

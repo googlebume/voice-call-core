@@ -50,6 +50,13 @@ export const GREETING_MEDIA_SETTLE_MS = 1_250
 // track alive long enough for the greeting to be heard.
 export const GEMINI_OPENING_INSTRUCTION =
     'Почни розмову природним привітанням щонайменше з двох коротких речень. Не обмежуйся одним словом «Алло». Одразу після привітання запроси менеджера говорити.'
+// A manager call is dialed by the AI client, so the general opening above ("invite the manager to
+// speak") makes it act as the one who was called. On the phone the client opens with who it is and
+// why it is calling, as the WHO CALLED WHOM block of the prompt says (tz/manager-calls R20 c).
+export const PHONE_OPENING_INSTRUCTION =
+    "Ти щойно сам зателефонував, і тобі відповіли. Привітайся, назви своє ім'я і одним реченням скажи, " +
+    'чому дзвониш, — за сценарієм дзвінка. Потім постав своє перше запитання. Не питай, хто дзвонить ' +
+    'чи чого від тебе хочуть, і не проси співрозмовника розповідати.'
 // GPT-Live hears the line itself, while the worker learns the manager spoke only from a transcript
 // that lags by a second. The plugin's own ask tells the model not to wait for the caller, which made
 // it answer "Алло" over a manager who had already started; this leaves the choice to the model.

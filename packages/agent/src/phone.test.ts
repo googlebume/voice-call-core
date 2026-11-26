@@ -21,7 +21,7 @@ import {
     requestPhoneOpening,
     startPhoneFirstLine,
 } from './phone.js'
-import { GEMINI_OPENING_INSTRUCTION, GREETING_RETRY_DELAY_MS } from './runtime-constants.js'
+import { GREETING_RETRY_DELAY_MS, PHONE_OPENING_INSTRUCTION } from './runtime-constants.js'
 import { ServerInitiatedSpeech } from './speech-prompt.js'
 import { attachCalleeHangup, awaitPhoneCallStart } from './phone-runtime.js'
 import type { ParticipantLike } from './presence.js'
@@ -285,7 +285,7 @@ describe('W06 and W07 first line (AC5, AC6)', () => {
         expect(harness.inputEnabled).toBe(false)
     })
 
-    test('the opening is requested with interruptions disabled', () => {
+    test('the phone opening says who calls and why, with interruptions disabled', () => {
         const asked: { instruction: string | undefined; allowInterruptions: boolean | undefined }[] = []
         const prompt = (
             instruction: string | undefined,
@@ -297,8 +297,8 @@ describe('W06 and W07 first line (AC5, AC6)', () => {
         requestPhoneOpening('openai', prompt)
         requestPhoneOpening('gemini', prompt)
         expect(asked).toEqual([
-            { instruction: undefined, allowInterruptions: false },
-            { instruction: GEMINI_OPENING_INSTRUCTION, allowInterruptions: false },
+            { instruction: PHONE_OPENING_INSTRUCTION, allowInterruptions: false },
+            { instruction: PHONE_OPENING_INSTRUCTION, allowInterruptions: false },
         ])
     })
 
