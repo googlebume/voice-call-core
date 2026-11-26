@@ -54,9 +54,9 @@ export const GEMINI_OPENING_INSTRUCTION =
 // speak") makes it act as the one who was called. On the phone the client opens with who it is and
 // why it is calling, as the WHO CALLED WHOM block of the prompt says (tz/manager-calls R20 c).
 export const PHONE_OPENING_INSTRUCTION =
-    "Ти щойно сам зателефонував, і тобі відповіли. Привітайся, назви своє ім'я і одним реченням скажи, " +
-    'чому дзвониш, — за сценарієм дзвінка. Потім постав своє перше запитання. Не питай, хто дзвонить ' +
-    'чи чого від тебе хочуть, і не проси співрозмовника розповідати.'
+    "Ти щойно сам зателефонував, і тобі відповіли. Привітайся, назви своє ім'я і одним-двома реченнями " +
+    'скажи, чому дзвониш і що тобі потрібно, — за сценарієм дзвінка. Не питай, хто дзвонить чи чого від ' +
+    'тебе хочуть, не проси співрозмовника розповідати і не чекай, поки він почне.'
 // GPT-Live hears the line itself, while the worker learns the manager spoke only from a transcript
 // that lags by a second. The plugin's own ask tells the model not to wait for the caller, which made
 // it answer "Алло" over a manager who had already started; this leaves the choice to the model.
