@@ -9,6 +9,7 @@ import {
     LINE_CHECK_END_DELAY_MS,
     LINE_CHECK_SENTENCE,
     PHONE_FIRST_LINE_MAX_HOLD_MS,
+    PHONE_FIRST_LINE_RETRY_MS,
     PHONE_LINE_SETTLE_MS,
     PhoneTiming,
     SIP_CALL_STATUS_ACTIVE,
@@ -326,11 +327,20 @@ describe('W06 and W07 first line (AC5, AC6)', () => {
         expect(harness.inputLog).toEqual([false, true])
     })
 
+    test('a slow opening is not asked for twice before the phone retry delay', () => {
+        const harness = startFirstLine()
+        harness.timers.advance(7_000)
+        expect(harness.requests).toBe(1)
+        harness.line.onAgentState('speaking')
+        harness.timers.advance(PHONE_FIRST_LINE_RETRY_MS)
+        expect(harness.requests).toBe(1)
+    })
+
     test('no reply in time: one retry, then the callee is heard again at the hold limit', () => {
         const harness = startFirstLine()
-        harness.timers.advance(GREETING_RETRY_DELAY_MS)
+        harness.timers.advance(PHONE_FIRST_LINE_RETRY_MS)
         expect(harness.requests).toBe(2)
-        harness.timers.advance(GREETING_RETRY_DELAY_MS)
+        harness.timers.advance(PHONE_FIRST_LINE_RETRY_MS)
         expect(harness.requests).toBe(2)
         expect(harness.inputEnabled).toBe(false)
         harness.timers.advance(PHONE_FIRST_LINE_MAX_HOLD_MS)
