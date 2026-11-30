@@ -22,7 +22,8 @@ type row struct {
 	CachedInputAudio float64  `json:"cached_input_audio"`
 	Output           float64  `json:"output"`
 	OutputAudio      float64  `json:"output_audio"`
-	AudioPerMinute   *float64 `json:"audio_per_minute"` // USD/хв аудіо сесії; відсутнє - посекундного тарифу немає
+	AudioPerMinute   *float64 `json:"audio_per_minute"`    // USD/хв аудіо сесії; відсутнє - посекундного тарифу немає
+	WebSearchPerCall *float64 `json:"web_search_per_call"` // USD за виклик web_search; відсутнє - тарифу пошуку немає
 	Aliases          []string `json:"aliases"`
 }
 
@@ -61,8 +62,12 @@ func Parse(raw []byte) (aiusage.PriceBook, error) {
 			price.AudioPerMinute = *value.AudioPerMinute
 			price.HasAudioPerMinute = true
 		}
+		if value.WebSearchPerCall != nil {
+			price.WebSearchPerCall = *value.WebSearchPerCall
+			price.HasWebSearchPerCall = true
+		}
 		if price.Input < 0 || price.CachedInput < 0 || price.InputAudio < 0 ||
-			price.CachedInputAudio < 0 || price.Output < 0 || price.OutputAudio < 0 || price.AudioPerMinute < 0 {
+			price.CachedInputAudio < 0 || price.Output < 0 || price.OutputAudio < 0 || price.AudioPerMinute < 0 || price.WebSearchPerCall < 0 {
 			return nil, fmt.Errorf("price for %s/%s must not be negative", provider, model)
 		}
 		for _, name := range append([]string{model}, value.Aliases...) {
