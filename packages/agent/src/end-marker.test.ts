@@ -87,4 +87,10 @@ describe('outcomeForMode', () => {
         expect(outcomeForMode('refusal', 'exam')).toBe('refusal')
         expect(outcomeForMode('', 'authoring')).toBe('')
     })
+
+    test('silence, abuse and the timer end an interview without a training outcome', () => {
+        expect(outcomeForMode('refusal', 'authoring')).toBe('')
+        expect(outcomeForMode('timeout', 'authoring')).toBe('')
+        expect(outcomeForMode('timeout', 'training')).toBe('timeout')
+    })
 })

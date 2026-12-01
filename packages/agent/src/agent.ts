@@ -308,7 +308,8 @@ export default defineAgent({
             void endWhenSilent({
                 isSpeaking: () => clientSpeaking,
                 end: () => {
-                    control.endSession(reason, outcome)
+                    // Silence, abuse and the timer pass training outcomes; an interview keeps only its own.
+                    control.endSession(reason, outcomeForMode(outcome, sessionConfig.mode))
                 },
                 sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
                 pollMs: HANGUP_SILENCE_POLL_MS,
