@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { stripEndCallMarker } from './end-marker.js'
+import { outcomeForMode, stripEndCallMarker } from './end-marker.js'
 
 describe('stripEndCallMarker', () => {
     test('plain marker ends without outcome', () => {
@@ -65,5 +65,26 @@ describe('stripEndCallMarker', () => {
         const result = stripEndCallMarker('We can end the call later if you want.')
         expect(result.shouldEnd).toBe(false)
         expect(result.text).toBe('We can end the call later if you want.')
+    })
+})
+
+describe('outcomeForMode', () => {
+    test('an authoring marker keeps its interview outcome', () => {
+        const result = stripEndCallMarker('Дякую, бриф зібрано. [END_CALL:brief_ready]')
+        expect(result.shouldEnd).toBe(true)
+        expect(result.outcome).toBe('brief_ready')
+        expect(result.text).toBe('Дякую, бриф зібрано.')
+        expect(outcomeForMode(result.outcome, 'authoring')).toBe('brief_ready')
+        expect(outcomeForMode(stripEndCallMarker('[END_CALL:not_enough_data]').outcome, 'authoring')).toBe(
+            'not_enough_data',
+        )
+    })
+
+    test('an outcome of another mode ends the call without one', () => {
+        expect(outcomeForMode('brief_ready', 'training')).toBe('')
+        expect(outcomeForMode('not_enough_data', 'free')).toBe('')
+        expect(outcomeForMode('deal', 'authoring')).toBe('')
+        expect(outcomeForMode('refusal', 'exam')).toBe('refusal')
+        expect(outcomeForMode('', 'authoring')).toBe('')
     })
 })

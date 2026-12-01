@@ -1,13 +1,16 @@
 import { llm, voice } from '@livekit/agents'
 import { z } from 'zod'
 import type { HangupRequest } from './early-hangup.js'
-import type { EndCallOutcome } from './end-marker.js'
+import type { AuthoringEndCallOutcome, EndCallOutcome, TrainingEndCallOutcome } from './end-marker.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log } from './logger.js'
+import type { SessionMode } from './session-config.js'
 
 export interface EndCallToolOptions {
     sessionId: string
     locale?: AgentLocale
+    /** Picks the outcomes the model may end with; an authoring interview has its own two. */
+    mode?: SessionMode
     /**
      * Answers whether the call actually ends. A hangup called before the call's hard floor is
      * turned down, and the model has to learn that from the tool result - otherwise it says
@@ -81,7 +84,24 @@ export const HANGUP_DEFERRED_REPLY: Record<AgentLocale, string> = {
 // the hangup still has to happen.
 const PLAYOUT_TIMEOUT_MS = 20_000
 
-const outcomeSchema = z.enum(['deal', 'refusal', 'timeout'])
+const trainingOutcomeSchema = z
+    .enum(['deal', 'refusal', 'timeout'])
+    .describe(
+        'Why the call ends. deal: agreement (домовленість, Einigung, acuerdo, accord, accordo). ' +
+            'refusal: refusal or rudeness (відмова, Ablehnung, rechazo, refus, rifiuto). ' +
+            'timeout: time ran out (час вийшов, Zeit abgelaufen, tiempo agotado, temps écoulé, tempo scaduto).',
+    )
+
+const authoringOutcomeSchema = z
+    .enum(['brief_ready', 'not_enough_data'])
+    .describe(
+        'Why the interview ends. brief_ready: enough was said to draft the course, the product is named ' +
+            '(бриф готовий, Briefing fertig, resumen listo, brief prêt, brief pronto). ' +
+            'not_enough_data: too little was said or no product was named ' +
+            '(замало даних, zu wenig Angaben, datos insuficientes, données insuffisantes, dati insufficienti).',
+    )
+
+export type EndCallToolOutcome = TrainingEndCallOutcome | AuthoringEndCallOutcome
 
 async function playedOut(playout: Promise<void>, sessionId: string, stage: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -110,7 +130,7 @@ async function playedOut(playout: Promise<void>, sessionId: string, stage: strin
 
 export function createEndCallTool(
     options: EndCallToolOptions,
-): llm.AnonFunctionTool<{ outcome: z.infer<typeof outcomeSchema> }, unknown, string> {
+): llm.AnonFunctionTool<{ outcome: EndCallToolOutcome }, unknown, string> {
     const locale = options.locale ?? AGENT_LOCALE_DEFAULT
     const unfinishedInstructions =
         UNFINISHED_CLOSING_INSTRUCTIONS[locale] ?? UNFINISHED_CLOSING_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]
@@ -120,11 +140,7 @@ export function createEndCallTool(
     return llm.tool({
         description: END_CALL_DESCRIPTION,
         parameters: z.object({
-            outcome: outcomeSchema.describe(
-                'Why the call ends. deal: agreement (домовленість, Einigung, acuerdo, accord, accordo). ' +
-                    'refusal: refusal or rudeness (відмова, Ablehnung, rechazo, refus, rifiuto). ' +
-                    'timeout: time ran out (час вийшов, Zeit abgelaufen, tiempo agotado, temps écoulé, tempo scaduto).',
-            ),
+            outcome: options.mode === 'authoring' ? authoringOutcomeSchema : trainingOutcomeSchema,
         }),
         execute: async ({ outcome }, { ctx }) => {
             // The model calls this in the same turn as its goodbye, so that goodbye is

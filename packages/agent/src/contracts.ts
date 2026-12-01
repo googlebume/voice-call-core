@@ -5,7 +5,7 @@ export const VOICE_TOPIC_BROWSER_READY = 'trainer.browser-ready'
 
 export type VoiceTurnSpeaker = 'manager' | 'client'
 export type VoiceEndReason = 'user_hangup' | 'agent_hangup' | 'timeout' | 'error'
-export type VoiceSessionOutcome = '' | 'deal' | 'refusal' | 'timeout'
+export type VoiceSessionOutcome = '' | 'deal' | 'refusal' | 'timeout' | 'brief_ready' | 'not_enough_data'
 export type VoiceAgentActivity = 'connecting' | 'listening' | 'thinking' | 'speaking'
 export type VoiceUserActivity = 'silent' | 'speaking'
 export type VoiceControlAction = 'pause' | 'resume' | 'end'

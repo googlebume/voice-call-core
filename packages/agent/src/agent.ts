@@ -19,7 +19,7 @@ import {
 } from './call-ending.js'
 import { startCallOrEnd } from './call-start.js'
 import { createEndCallTool } from './end-call-tool.js'
-import type { EndCallOutcome } from './end-marker.js'
+import { type EndCallOutcome, outcomeForMode } from './end-marker.js'
 import { looksLikeFarewell } from './farewell.js'
 import {
     createBrowserAudioReadyWaiter,
@@ -188,7 +188,7 @@ export default defineAgent({
             (outcome) =>
                 // Legacy [END_CALL] text marker: same treatment as the tool, since the
                 // farewell it was appended to is still playing.
-                commitHangup(outcome, 'marker'),
+                commitHangup(outcomeForMode(outcome, sessionConfig.mode), 'marker'),
             sessionConfig.turnIndexBase,
         )
         const duplexTimeline = realtime.duplexTimeline
@@ -380,6 +380,7 @@ export default defineAgent({
             end_call: createEndCallTool({
                 sessionId,
                 locale: sessionConfig.locale,
+                mode: sessionConfig.mode,
                 onEndCall: (outcome) => commitHangup(outcome, 'tool'),
                 finishInterruptedFarewell: realtime.canGenerateReply,
                 isPaused: () => callClock.isPaused(),

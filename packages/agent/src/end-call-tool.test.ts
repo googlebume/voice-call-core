@@ -186,4 +186,26 @@ describe('createEndCallTool', () => {
         const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })
         expect(tool.description.toLowerCase()).toContain('never say')
     })
+
+    test('a training call ends with a deal, a refusal or a timeout', () => {
+        const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })
+        const schema = tool.parameters.shape.outcome
+        expect(schema.options).toEqual(['deal', 'refusal', 'timeout'])
+        expect(schema.description).toContain('deal')
+    })
+
+    test('an authoring interview ends only with brief_ready or not_enough_data', async () => {
+        const onEndCall = mock()
+        const tool = createEndCallTool({ sessionId: 's1', mode: 'authoring', onEndCall })
+        const schema = tool.parameters.shape.outcome
+        expect(schema.options).toEqual(['brief_ready', 'not_enough_data'])
+        expect(schema.description).toContain('бриф готовий')
+        expect(schema.description).toContain('замало даних')
+        expect(tool.parameters.safeParse({ outcome: 'deal' }).success).toBe(false)
+
+        await expectHangup(
+            tool.execute({ outcome: 'brief_ready' }, toolOptions({ waitForPlayout: async () => undefined })),
+        )
+        expect(onEndCall).toHaveBeenCalledWith('brief_ready')
+    })
 })

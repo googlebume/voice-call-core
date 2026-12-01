@@ -57,6 +57,18 @@ describe('parseAgentConfig locale handling', () => {
         expect(config.realtimeModel).toBe('gemini-live-2.5-flash-preview')
     })
 
+    test('reads the session mode and keeps document lookup off for an authoring interview', () => {
+        const training = parseAgentConfig({ ...basePayload, mode: 'training', kb_lookup_enabled: true }, 'test-session')
+        expect(training.mode).toBe('training')
+        expect(training.kbLookupEnabled).toBe(true)
+
+        const interview = parseAgentConfig({ ...basePayload, mode: 'authoring', kb_lookup_enabled: true }, 'test-session')
+        expect(interview.mode).toBe('authoring')
+        expect(interview.kbLookupEnabled).toBe(false)
+
+        expect(parseAgentConfig(basePayload, 'test-session').mode).toBe('free')
+    })
+
     test('parses the GPT-Live backend model and reasoning effort', () => {
         const config = parseAgentConfig(
             {

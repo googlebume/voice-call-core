@@ -1,4 +1,9 @@
-export type EndCallOutcome = 'deal' | 'refusal' | 'timeout' | ''
+import type { SessionMode } from './session-config.js'
+
+export type TrainingEndCallOutcome = 'deal' | 'refusal' | 'timeout'
+/** Outcomes of an authoring interview: the admin said enough for a course brief, or not. */
+export type AuthoringEndCallOutcome = 'brief_ready' | 'not_enough_data'
+export type EndCallOutcome = TrainingEndCallOutcome | AuthoringEndCallOutcome | ''
 
 export interface EndMarkerResult {
     text: string
@@ -12,7 +17,24 @@ const SPOKEN_TOOL_PATTERN = /\bend_call\b\s*(?:[({]\s*(?:["']?outcome["']?\s*[:=
 
 const SPOKEN_LABEL_PATTERN = /\bEND CALL\b/g
 
-const OUTCOMES: readonly Exclude<EndCallOutcome, ''>[] = ['deal', 'refusal', 'timeout']
+export const TRAINING_END_CALL_OUTCOMES: readonly TrainingEndCallOutcome[] = ['deal', 'refusal', 'timeout']
+export const AUTHORING_END_CALL_OUTCOMES: readonly AuthoringEndCallOutcome[] = ['brief_ready', 'not_enough_data']
+
+const OUTCOMES: readonly Exclude<EndCallOutcome, ''>[] = [...TRAINING_END_CALL_OUTCOMES, ...AUTHORING_END_CALL_OUTCOMES]
+
+/** The outcomes the agent of this session mode may end a call with. */
+export function endCallOutcomesFor(mode: SessionMode): readonly Exclude<EndCallOutcome, ''>[] {
+    return mode === 'authoring' ? AUTHORING_END_CALL_OUTCOMES : TRAINING_END_CALL_OUTCOMES
+}
+
+/**
+ * Drops an outcome the session mode does not know: the orchestrator rejects a training call that
+ * ends with brief_ready, and an interview that ends with a deal, so such a marker ends the call
+ * without an outcome instead.
+ */
+export function outcomeForMode(outcome: EndCallOutcome, mode: SessionMode): EndCallOutcome {
+    return outcome !== '' && endCallOutcomesFor(mode).includes(outcome) ? outcome : ''
+}
 
 const MIN_OUTCOME_PREFIX = 3
 

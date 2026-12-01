@@ -8,8 +8,12 @@ export type GreetingMode = 'agent_first' | 'user_first'
 
 export type SessionChannel = 'browser' | 'phone' | 'line_check'
 
+/** authoring is the admin's course interview: its own end_call outcomes and no document lookup. */
+export type SessionMode = 'free' | 'training' | 'exam' | 'authoring'
+
 export interface AgentSessionConfig {
     sessionId: string
+    mode: SessionMode
     channel: SessionChannel
     locale: AgentLocale
     systemPrompt: string
@@ -190,6 +194,10 @@ export function readSessionChannel(value: unknown): SessionChannel {
     return value === 'phone' || value === 'line_check' ? value : 'browser'
 }
 
+export function readSessionMode(value: unknown): SessionMode {
+    return value === 'training' || value === 'exam' || value === 'authoring' ? value : 'free'
+}
+
 function readBoolean(value: unknown, fallback: boolean): boolean {
     return typeof value === 'boolean' ? value : fallback
 }
@@ -295,8 +303,11 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         })
     }
 
+    const mode = readSessionMode(record['mode'])
+
     return {
         sessionId: parsed.session_id,
+        mode,
         channel: readSessionChannel(record['channel']),
         locale,
         systemPrompt: parsed.system_prompt,
@@ -312,7 +323,8 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         vadPrefixPaddingMs: parsed.vad_prefix_padding_ms,
         durationLimitSeconds: parsed.duration_limit_seconds,
         greetingMode: parsed.greeting_mode,
-        kbLookupEnabled: parsed.kb_lookup_enabled,
+        // The interview never looks into documents, whatever the orchestrator says.
+        kbLookupEnabled: mode !== 'authoring' && parsed.kb_lookup_enabled,
         kbLookupMaxCalls: parsed.kb_lookup_max_calls,
         softMinSeconds: parsed.soft_min_seconds,
         softMaxSeconds: parsed.soft_max_seconds,
@@ -371,6 +383,7 @@ export async function fetchSessionConfig(
                 prompt_length: config.systemPrompt.length,
                 realtime_model: realtimeModel,
                 greeting_mode: config.greetingMode,
+                mode: config.mode,
                 channel: config.channel,
                 kb_lookup_enabled: config.kbLookupEnabled,
             })
