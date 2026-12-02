@@ -129,3 +129,23 @@ describe('wrapUpInstruction', () => {
         expect(esSecond).toContain('El tiempo casi se ha agotado')
     })
 })
+
+describe('wrapUpInstruction for a course interview', () => {
+    const locales = ['uk', 'en', 'fr', 'de', 'it', 'es'] as const
+
+    test('Marta warns, summarizes and ends with brief_ready, never with a client excuse', () => {
+        for (const locale of locales) {
+            const first = wrapUpInstruction(1, locale, 'authoring')
+            const last = wrapUpInstruction(3, locale, 'authoring')
+
+            expect(first).not.toBe(wrapUpInstruction(1, locale))
+            expect(last).toContain('brief_ready')
+            expect(last).toContain('not_enough_data')
+            expect(wrapUpInstruction(9, locale, 'authoring')).toBe(last)
+        }
+        const uk = wrapUpInstruction(1, 'uk', 'authoring')
+        expect(uk).toContain('підсумуй')
+        expect(uk).not.toContain('побутову причину')
+        expect(uk).not.toContain('домовлене')
+    })
+})

@@ -134,10 +134,11 @@ export function createRealtimeSession(
     const timingGuidance =
         !supportsContextOnlyInstructions(sessionConfig.provider) &&
         sessionConfig.overtimeAfterSeconds <= 0
-            ? buildTimingGuidance(sessionConfig.durationLimitSeconds ?? 0)
+            ? buildTimingGuidance(sessionConfig.durationLimitSeconds ?? 0, sessionConfig.mode)
             : ''
     const baseInstructions = buildAgentInstructions(sessionConfig.systemPrompt, {
         documentLookup: sessionConfig.kbLookupEnabled,
+        mode: sessionConfig.mode,
     })
     const instructions =
         timingGuidance === '' ? baseInstructions : `${baseInstructions}\n\n${timingGuidance}`

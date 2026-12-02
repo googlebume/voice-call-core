@@ -508,7 +508,7 @@ export default defineAgent({
             }
             const quietForMs = Date.now() - lastLineActivityAtMs
             const idle = modelIsIdle() && !managerSpeaking
-            const instruction = wrapUpInstruction(attempt, sessionConfig.locale)
+            const instruction = wrapUpInstruction(attempt, sessionConfig.locale, sessionConfig.mode)
             const urgent = closing.isPastEndBy(callClock.elapsedSeconds())
             const contextOnly = supportsContextOnlyInstructions(realtime.provider)
             const speakAfterSilenceMs = contextOnly
