@@ -57,6 +57,9 @@ type SIPCallError struct {
 	StatusCode          int
 	Message             string
 	PlatformUnavailable bool
+	// RingingTimeout: LiveKit cancelled the INVITE itself after ringing_timeout (twirp code
+	// "canceled", no SIP status) - the callee simply did not pick up.
+	RingingTimeout bool
 }
 
 func (e *SIPCallError) Error() string {
@@ -266,7 +269,11 @@ func sipCallError(ctx context.Context, err error) *SIPCallError {
 			return &SIPCallError{StatusCode: code, Message: message}
 		}
 	}
-	return &SIPCallError{Message: message, PlatformUnavailable: !isTwirp || platformErrorCode(twirpErr.Code())}
+	return &SIPCallError{
+		Message:             message,
+		PlatformUnavailable: !isTwirp || platformErrorCode(twirpErr.Code()),
+		RingingTimeout:      isTwirp && twirpErr.Code() == twirp.Canceled,
+	}
 }
 
 func platformErrorCode(code twirp.ErrorCode) bool {

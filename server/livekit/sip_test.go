@@ -347,6 +347,23 @@ func TestCreateParticipantMarksPlatformFailures(t *testing.T) {
 	}
 }
 
+// LiveKit reports an unanswered call (ringing_timeout) as twirp "canceled" without a SIP status.
+func TestCreateParticipantMarksRingingTimeout(t *testing.T) {
+	_, server := newFakeSIPServer(t, map[string]func([]byte) (proto.Message, *twirpFailure){
+		"CreateSIPParticipant": func([]byte) (proto.Message, *twirpFailure) {
+			return nil, &twirpFailure{status: 408, code: "canceled", msg: "sip request timeout"}
+		},
+	})
+	err := NewSIPClient(testSIPConfig(server.URL)).CreateParticipant(context.Background(), SIPCallInput{TrunkID: "ST_1", CallTo: "+380501112233", Room: "r"})
+	var callErr *SIPCallError
+	if !errors.As(err, &callErr) {
+		t.Fatalf("err = %v, want *SIPCallError", err)
+	}
+	if !callErr.RingingTimeout || callErr.PlatformUnavailable || callErr.StatusCode != 0 {
+		t.Fatalf("got %+v, want a ringing timeout without SIP status", callErr)
+	}
+}
+
 func TestCreateParticipantConnectionErrorIsPlatformFailure(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
