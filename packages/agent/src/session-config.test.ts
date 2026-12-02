@@ -69,6 +69,15 @@ describe('parseAgentConfig locale handling', () => {
         expect(parseAgentConfig(basePayload, 'test-session').mode).toBe('free')
     })
 
+    test('only follows the spoken language when the orchestrator enables it for authoring', () => {
+        const parse = (mode: string, flag?: boolean): boolean =>
+            parseAgentConfig({ ...basePayload, mode, follow_spoken_language: flag }, 'test-session').followSpokenLanguage
+
+        expect(parse('authoring', true)).toBe(true)
+        expect(parse('authoring')).toBe(false)
+        expect(parse('training', true)).toBe(false)
+    })
+
     test('parses the GPT-Live backend model and reasoning effort', () => {
         const config = parseAgentConfig(
             {

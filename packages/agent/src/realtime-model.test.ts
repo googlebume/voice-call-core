@@ -11,7 +11,10 @@ import type { WorkerConfig } from './config.js'
 
 const baseConfig: AgentSessionConfig = {
     sessionId: 's1',
+    mode: 'training',
+    channel: 'browser',
     locale: 'uk',
+    followSpokenLanguage: false,
     systemPrompt: 'prompt',
     realtimeModel: 'gpt-realtime-2',
     provider: 'openai',
@@ -183,6 +186,26 @@ describe('createRealtimeModel', () => {
         // Since @livekit/agents-plugin-google 1.9 Gemini 3.1 takes generateReply as a content turn.
         expect(gemini31.canGenerateReply).toBe(true)
         expect(openai.pinsInputLanguage).toBe(true)
+    })
+
+    test('lets OpenAI and Gemini recognize other spoken languages in a new course interview', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const config = { ...baseConfig, mode: 'authoring', followSpokenLanguage: true } as const
+        const openai = createRealtimeModel(config, baseWorker)
+        const gemini = createRealtimeModel({
+            ...config,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.1-flash-live-preview',
+        }, baseWorker)
+
+        const openaiOptions = (openai.llm as { _options?: Record<string, unknown> })._options
+        const geminiOptions = (gemini.llm as { _options?: Record<string, unknown> })._options
+        expect(openaiOptions?.['inputAudioTranscription']).toEqual({ model: config.transcribeModel })
+        expect(geminiOptions?.['language']).toBeUndefined()
+        expect(openai.pinsInputLanguage).toBe(false)
+        expect(gemini.pinsInputLanguage).toBe(false)
     })
 
     test('uses a low thinking level and async tools for gemini-3.8-live-extended-thinking', () => {
@@ -434,6 +457,20 @@ describe('createRealtimeModel for GPT-Live', () => {
         expect((handle.llm as TrackedGPTLiveModel)._opts.responsesOptions).toEqual({
             instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
         })
+    })
+
+    test('delegates multilingual course interview endings using the brief outcomes', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['OPENAI_API_KEY'] = 'test-openai-key'
+        const handle = createRealtimeModel(
+            { ...gptLive, mode: 'authoring', followSpokenLanguage: true },
+            baseWorker,
+        )
+
+        const instructions = (handle.llm as TrackedGPTLiveModel)._opts.responsesOptions?.instructions
+        expect(instructions).toContain('supported languages')
+        expect(instructions).toContain('brief_ready')
+        expect(instructions).toContain('not_enough_data')
     })
 
     test('muting before the live session exists is a no-op', () => {

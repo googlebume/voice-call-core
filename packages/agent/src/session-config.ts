@@ -16,6 +16,7 @@ export interface AgentSessionConfig {
     mode: SessionMode
     channel: SessionChannel
     locale: AgentLocale
+    followSpokenLanguage: boolean
     systemPrompt: string
     realtimeModel: string
     provider: RealtimeProvider
@@ -310,6 +311,7 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         mode,
         channel: readSessionChannel(record['channel']),
         locale,
+        followSpokenLanguage: mode === 'authoring' && record['follow_spoken_language'] === true,
         systemPrompt: parsed.system_prompt,
         realtimeModel: parsed.realtime_model,
         provider,

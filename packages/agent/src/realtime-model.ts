@@ -27,8 +27,7 @@ export interface RealtimeModelHandle {
     provider: RealtimeProvider
     model: string
     canGenerateReply: boolean
-    /** Whether the input transcription is held to the session language. gemini-3.8-live takes
-     * no language code, so its transcript of short replies can come back romanized. */
+    /** Whether the input transcription is held to the session language. */
     pinsInputLanguage: boolean
     sendRealtimeText: (text: string) => boolean
     /** Stops the model from hearing the manager while the call is paused. Only a full-duplex
@@ -115,6 +114,12 @@ export const GPT_LIVE_BACKEND_INSTRUCTIONS =
     'a mildly sharp remark are not reasons to end it. Call ' +
     'lookup_docs only when the manager mentions a document, number or condition the client ' +
     'lacks, with one short query about a single fact. When no tool is needed, do nothing.'
+
+const GPT_LIVE_COURSE_INTERVIEW_BACKEND_INSTRUCTIONS =
+    'You are the silent backend of a course interview. Follow the conversation in any of its supported languages. ' +
+    'Call end_call with brief_ready once the administrator confirms or adds to the interviewer’s summary and the interviewer says goodbye. ' +
+    'Use not_enough_data if the interview ends without enough information to compose the brief. ' +
+    'When no tool is needed, do nothing.'
 
 // GPT-Live accepts at most 8192 rendered tokens of instructions and history at startup.
 // Cyrillic prompts run at roughly three characters per token, so the estimate warns early.
@@ -208,6 +213,7 @@ export function createRealtimeModel(
             )
         }
         const capabilities = geminiLiveCapabilities(cfg.realtimeModel)
+        const pinsInputLanguage = capabilities.acceptsLanguageCode && !cfg.followSpokenLanguage
         const llm = new google.realtime.RealtimeModel({
             apiKey,
             model: cfg.realtimeModel,
@@ -219,9 +225,7 @@ export function createRealtimeModel(
             // with neither a prompt nor a reply.  Supplying it here makes the opening turn
             // part of the initial Live configuration.
             instructions: cfg.systemPrompt,
-            // Мова прибита до локалі сесії - той самий захист, що на OpenAI:
-            // без неї STT на коротких репліках вигадує мову поза локалізацією.
-            ...(capabilities.acceptsLanguageCode ? { language: geminiLanguage(cfg.locale) } : {}),
+            ...(pinsInputLanguage ? { language: geminiLanguage(cfg.locale) } : {}),
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             ...(capabilities.thinkingConfig === undefined
@@ -255,7 +259,7 @@ export function createRealtimeModel(
             provider: 'gemini',
             model: cfg.realtimeModel,
             canGenerateReply: llm.capabilities.midSessionChatCtxUpdate === true,
-            pinsInputLanguage: capabilities.acceptsLanguageCode,
+            pinsInputLanguage,
             sendRealtimeText: (text: string): boolean => llm.sendRealtimeText(text),
             setInputMuted: (): void => undefined,
             duplexTimeline: null,
@@ -275,9 +279,9 @@ export function createRealtimeModel(
         voice: cfg.realtimeVoice,
         temperature: cfg.temperature,
         speed: cfg.speed,
-        // Мова транскрипції прибита до локалі сесії. Дефолт плагіна лишає її на
-        // авто-визначення, і STT на коротких репліках вигадує мову поза локалізацією.
-        inputAudioTranscription: buildInputAudioTranscription(cfg.locale, cfg.transcribeModel),
+        inputAudioTranscription: cfg.followSpokenLanguage
+            ? { model: cfg.transcribeModel }
+            : buildInputAudioTranscription(cfg.locale, cfg.transcribeModel),
         // Гарнітура/мікрофон ноутбука: пригнічений фоновий шум - менше приводів для
         // галюцинацій STT у паузах.
         inputAudioNoiseReduction: { type: 'near_field' },
@@ -286,7 +290,7 @@ export function createRealtimeModel(
             prefix_padding_ms: cfg.vadPrefixPaddingMs,
             silence_duration_ms: cfg.vadSilenceMs,
         },
-    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, pinsInputLanguage: true, sendRealtimeText: (): boolean => false, setInputMuted: (): void => undefined, duplexTimeline: null, sendCommentary: null }
+    }), provider: 'openai', model: cfg.realtimeModel, canGenerateReply: true, pinsInputLanguage: !cfg.followSpokenLanguage, sendRealtimeText: (): boolean => false, setInputMuted: (): void => undefined, duplexTimeline: null, sendCommentary: null }
 }
 
 function createGptLiveModel(cfg: AgentSessionConfig): RealtimeModelHandle {
@@ -316,7 +320,9 @@ function createGptLiveModel(cfg: AgentSessionConfig): RealtimeModelHandle {
         model: cfg.realtimeModel,
         voice: cfg.realtimeVoice,
         responsesOptions: {
-            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+            instructions: cfg.followSpokenLanguage
+                ? GPT_LIVE_COURSE_INTERVIEW_BACKEND_INSTRUCTIONS
+                : GPT_LIVE_BACKEND_INSTRUCTIONS,
             ...(cfg.liveBackendModel === '' ? {} : { model: cfg.liveBackendModel }),
             ...(effort === undefined ? {} : { reasoning: { effort } }),
         },

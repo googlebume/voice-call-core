@@ -693,7 +693,7 @@ export default defineAgent({
         const latency = new LatencyTracker(session, sessionId)
 
         session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (event) => {
-            const transcript = realtime.pinsInputLanguage
+            const transcript = realtime.pinsInputLanguage || sessionConfig.followSpokenLanguage
                 ? event.transcript
                 : restoreManagerScript(event.transcript, sessionConfig.locale)
             // Only words count as the manager breaking the silence: a VAD blip or an empty
