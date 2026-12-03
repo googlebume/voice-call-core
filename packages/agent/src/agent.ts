@@ -249,7 +249,10 @@ export default defineAgent({
         // The agent-first greeting is deliberately delayed until browser audio is playable. If
         // the manager speaks in that small window, generating the canned greeting afterwards
         // races their real first turn and can leave either realtime provider waiting forever.
-        let managerHasSpoken = false
+        // Only words count as having spoken: a VAD blip from noise that is already over must not
+        // cost the call its greeting, or the client waits silently for a manager who said nothing.
+        let managerSaidWords = false
+        const managerHasSpoken = (): boolean => managerSpeaking || managerSaidWords
         let clientSpeaking = false
         let clientThinking = false
         let lastLineActivityAtMs = 0
@@ -699,9 +702,17 @@ export default defineAgent({
             // Only words count as the manager breaking the silence: a VAD blip or an empty
             // transcript must not reset the silence prompts, or the call never hangs up.
             if (transcript.trim() !== '') {
+                managerSaidWords = true
                 cancelSilencePrompt()
                 latency.onManagerTranscript()
                 silence.onManagerActivity()
+                // Gemini sends the final transcript only together with its finished reply, so a
+                // reply that never starts would never arm the watchdog. Other providers finalize
+                // the manager's turn on their own, and their late interim text (GPT-Live lags a
+                // second) could arm it after the client has already answered.
+                if (!event.isFinal && realtime.provider === 'gemini') {
+                    responseWatchdog.onManagerWords()
+                }
             }
             tracker.onManagerText(transcript, event.isFinal)
             if (event.isFinal) {
@@ -766,7 +777,6 @@ export default defineAgent({
             lastLineEvent = 'other'
             if (event.newState === 'speaking') {
                 managerSpeaking = true
-                managerHasSpoken = true
                 // Not a silence reset: Gemini reports input speech the moment a stage-direction
                 // text is sent, so the silence prompt itself would cancel and restart the count.
                 tracker.markSpeechStart('manager')
@@ -867,9 +877,23 @@ export default defineAgent({
             ) {
                 return
             }
+            // Gemini can open a reply and then never send its audio. That stalled speech holds the
+            // speech queue, so a nudge queued behind it would never play either: drop it first.
+            const dropStalledReply = realtime.provider === 'gemini' && clientThinking
             log.warn('no realtime response after the manager turn, nudging the model', {
                 session_id: sessionId,
+                drop_stalled_reply: dropStalledReply,
             })
+            if (dropStalledReply) {
+                try {
+                    void session.interrupt()
+                } catch (err: unknown) {
+                    log.warn('stalled reply interruption failed', {
+                        session_id: sessionId,
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }
+            }
             try {
                 // Tools stay available here, unlike the false-interruption recovery below: the
                 // natural way out of a stalled, going-nowhere exchange may be for the client to
@@ -1234,7 +1258,7 @@ export default defineAgent({
                         promptSpeech,
                         directSpeech: promptSpeechController.direct,
                         waitForListener: () => Promise.resolve(),
-                        hasManagerSpoken: () => managerHasSpoken,
+                        hasManagerSpoken: managerHasSpoken,
                         settleMs: 0,
                     })
                 } else if (sessionConfig.isResume) {
@@ -1256,7 +1280,7 @@ export default defineAgent({
                         promptSpeech,
                         directSpeech: promptSpeechController.direct,
                         waitForListener: waitForGreetingListener,
-                        hasManagerSpoken: () => managerHasSpoken,
+                        hasManagerSpoken: managerHasSpoken,
                     })
                 }
 

@@ -222,4 +222,85 @@ describe('ResponseWatchdog', () => {
         time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs)
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
+
+    describe('проміжні слова менеджера (Gemini фіналізує транскрипт лише разом із відповіддю)', () => {
+        const make = (): { watchdog: ResponseWatchdog; time: ReturnType<typeof clock> } => {
+            const time = clock(0)
+            return { time, watchdog: new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now }) }
+        }
+
+        test('слова, а потім тиша менеджера — без фінального транскрипту все одно nudge', () => {
+            const { watchdog, time } = make()
+            watchdog.onManagerSpeaking(true)
+            watchdog.onManagerWords()
+            time.advance(3_000)
+            watchdog.onManagerSpeaking(false)
+            time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs - 1)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+            time.advance(1)
+            expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        })
+
+        test('слова прийшли вже після тиші менеджера — очікування від моменту слів', () => {
+            const { watchdog, time } = make()
+            watchdog.onManagerSpeaking(true)
+            watchdog.onManagerSpeaking(false)
+            time.advance(10_000)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+            watchdog.onManagerWords()
+            time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
+            expect(watchdog.check()).toEqual({ kind: 'nudge' })
+        })
+
+        test('шум без слів не озброює сторожа', () => {
+            const { watchdog, time } = make()
+            watchdog.onManagerSpeaking(true)
+            watchdog.onManagerSpeaking(false)
+            time.advance(60_000)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+        })
+
+        test('клієнт відповів — пізніша пауза менеджера без нових слів не озброює', () => {
+            const { watchdog, time } = make()
+            watchdog.onManagerSpeaking(true)
+            watchdog.onManagerWords()
+            watchdog.onManagerSpeaking(false)
+            watchdog.onAgentSpeaking(true)
+            watchdog.onAgentActivity()
+            watchdog.onAgentSpeaking(false)
+            watchdog.onManagerSpeaking(true)
+            watchdog.onManagerSpeaking(false)
+            time.advance(60_000)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+        })
+
+        test('слова під час мовлення клієнта не озброюють після його репліки', () => {
+            const { watchdog, time } = make()
+            watchdog.onAgentSpeaking(true)
+            watchdog.onManagerWords()
+            watchdog.onAgentSpeaking(false)
+            time.advance(60_000)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+        })
+
+        test('на паузі слова ігноруються', () => {
+            const { watchdog, time } = make()
+            watchdog.setPaused(true)
+            watchdog.onManagerWords()
+            watchdog.setPaused(false)
+            watchdog.onManagerSpeaking(false)
+            time.advance(60_000)
+            expect(watchdog.check()).toEqual({ kind: 'ok' })
+        })
+
+        test('після nudge повторні слова того ж ходу не скидають очікування — fatal настає', () => {
+            const { watchdog, time } = make()
+            watchdog.onManagerWords()
+            time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
+            expect(watchdog.check()).toEqual({ kind: 'nudge' })
+            watchdog.onManagerWords()
+            time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs - DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
+            expect(watchdog.check()).toEqual({ kind: 'fatal' })
+        })
+    })
 })
