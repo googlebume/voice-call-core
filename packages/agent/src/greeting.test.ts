@@ -1,7 +1,19 @@
+import { voice } from '@livekit/agents'
 import { describe, expect, test } from 'bun:test'
-import { greetOnManagerJoin, promptOpening, type GreetingOutcome } from './greeting.js'
-import { GEMINI_OPENING_INSTRUCTION, GPT_LIVE_OPENING_INSTRUCTION } from './runtime-constants.js'
-import { ServerInitiatedSpeech } from './speech-prompt.js'
+import {
+    greetOnManagerJoin,
+    promptOpening,
+    startAgentFirstGreeting,
+    waitForBrowserAudio,
+    type GreetingOutcome,
+} from './greeting.js'
+import {
+    BROWSER_AUDIO_READY_WAIT_MS,
+    GEMINI_OPENING_INSTRUCTION,
+    GPT_LIVE_OPENING_INSTRUCTION,
+    GREETING_MEDIA_SETTLE_MS,
+} from './runtime-constants.js'
+import { ServerInitiatedSpeech, type PromptedSpeech } from './speech-prompt.js'
 
 function never(): Promise<never> {
     return new Promise(() => undefined)
@@ -141,3 +153,152 @@ describe('promptOpening', () => {
     })
 })
 
+
+type Listener = (event: { newState: string }) => void
+
+class FakeSession {
+    private readonly listeners = new Map<string, Set<Listener>>()
+
+    on(event: string, listener: Listener): void {
+        const set = this.listeners.get(event) ?? new Set<Listener>()
+        set.add(listener)
+        this.listeners.set(event, set)
+    }
+
+    off(event: string, listener: Listener): void {
+        this.listeners.get(event)?.delete(listener)
+    }
+
+    emit(event: string, newState: string): void {
+        for (const listener of Array.from(this.listeners.get(event) ?? [])) {
+            listener({ newState })
+        }
+    }
+
+    asSession(): voice.AgentSession {
+        return this as unknown as voice.AgentSession
+    }
+}
+
+class TimelineSpeech implements PromptedSpeech {
+    constructor(
+        private readonly id: number,
+        private readonly timeline: string[],
+    ) {}
+
+    waitForPlayout(): Promise<void> {
+        return new Promise(() => undefined)
+    }
+
+    interrupt(): void {
+        this.timeline.push(`interrupt ${this.id}`)
+    }
+}
+
+function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms)
+    })
+}
+
+interface GreetingRig {
+    session: FakeSession
+    timeline: string[]
+    inFlight: () => number
+}
+
+function startGreeting(direct: boolean): GreetingRig {
+    const session = new FakeSession()
+    const timeline: string[] = []
+    let requested = 0
+    const request = (): PromptedSpeech => {
+        requested += 1
+        timeline.push(`request ${requested}`)
+        return new TimelineSpeech(requested, timeline)
+    }
+    startAgentFirstGreeting({
+        session: session.asSession(),
+        sessionId: 'session-1',
+        provider: 'openai',
+        promptSpeech: request,
+        directSpeech: direct ? request : null,
+        waitForListener: () => Promise.resolve(),
+        hasManagerSpoken: () => false,
+        settleMs: 0,
+        retryDelayMs: 10,
+    })
+    return {
+        session,
+        timeline,
+        inFlight: () =>
+            timeline.filter((entry) => entry.startsWith('request')).length -
+            timeline.filter((entry) => entry.startsWith('interrupt')).length,
+    }
+}
+
+describe('startAgentFirstGreeting', () => {
+    test('a slow first greeting is cancelled before the retry, so two greetings never queue up', async () => {
+        const rig = startGreeting(false)
+        await wait(60)
+
+        expect(rig.timeline).toEqual(['request 1', 'interrupt 1', 'request 2'])
+        expect(rig.inFlight()).toBe(1)
+    })
+
+    test('a greeting that started speaking is neither cancelled nor repeated', async () => {
+        const rig = startGreeting(false)
+        await wait(1)
+        rig.session.emit(voice.AgentSessionEventTypes.AgentStateChanged, 'speaking')
+        await wait(60)
+
+        expect(rig.timeline).toEqual(['request 1'])
+    })
+
+    test('a full-duplex model gets its opening direction once', async () => {
+        const rig = startGreeting(true)
+        await wait(60)
+
+        expect(rig.timeline).toEqual(['request 1'])
+    })
+
+    test('the manager speaking first drops the unplayed greeting', async () => {
+        const rig = startGreeting(false)
+        await wait(1)
+        rig.session.emit(voice.AgentSessionEventTypes.UserStateChanged, 'speaking')
+
+        expect(rig.timeline).toEqual(['request 1', 'interrupt 1'])
+    })
+})
+
+describe('waitForBrowserAudio', () => {
+    test('the first line is requested within 5 s of the participant joining without a browser-ready signal', async () => {
+        const waits: number[] = []
+        await waitForBrowserAudio({
+            waitForParticipant: () => Promise.resolve(),
+            isReady: () => false,
+            ready: new Promise(() => undefined),
+            maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            sleep: async (ms) => {
+                waits.push(ms)
+            },
+        })
+
+        expect(waits).toEqual([BROWSER_AUDIO_READY_WAIT_MS])
+        expect(BROWSER_AUDIO_READY_WAIT_MS + GREETING_MEDIA_SETTLE_MS).toBeLessThanOrEqual(5_000)
+    })
+
+    test('a browser that is already ready is not waited for', async () => {
+        const waits: number[] = []
+        await waitForBrowserAudio({
+            waitForParticipant: () => Promise.resolve(),
+            isReady: () => true,
+            ready: new Promise(() => undefined),
+            maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            sleep: async (ms) => {
+                waits.push(ms)
+            },
+        })
+
+        expect(waits).toEqual([])
+    })
+})

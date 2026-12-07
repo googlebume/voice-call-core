@@ -8,7 +8,6 @@ export type GreetingMode = 'agent_first' | 'user_first'
 
 export type SessionChannel = 'browser' | 'phone' | 'line_check'
 
-/** authoring is the admin's course interview: its own end_call outcomes and no document lookup. */
 export type SessionMode = 'free' | 'training' | 'exam' | 'authoring'
 
 export interface AgentSessionConfig {
@@ -325,8 +324,7 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         vadPrefixPaddingMs: parsed.vad_prefix_padding_ms,
         durationLimitSeconds: parsed.duration_limit_seconds,
         greetingMode: parsed.greeting_mode,
-        // The interview never looks into documents, whatever the orchestrator says.
-        kbLookupEnabled: mode !== 'authoring' && parsed.kb_lookup_enabled,
+        kbLookupEnabled: parsed.kb_lookup_enabled,
         kbLookupMaxCalls: parsed.kb_lookup_max_calls,
         softMinSeconds: parsed.soft_min_seconds,
         softMaxSeconds: parsed.soft_max_seconds,

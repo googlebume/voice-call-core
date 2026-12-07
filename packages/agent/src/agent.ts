@@ -18,7 +18,6 @@ import {
     type ManagerEndSignal,
 } from './call-ending.js'
 import { startCallOrEnd } from './call-start.js'
-import { createEndCallTool } from './end-call-tool.js'
 import { type EndCallOutcome, outcomeForMode } from './end-marker.js'
 import { looksLikeFarewell } from './farewell.js'
 import {
@@ -27,10 +26,14 @@ import {
     startResumeGreeting,
 } from './greeting.js'
 import { endWhenSilent } from './hangup.js'
-import { createKbLookupTool } from './kb-tool.js'
 import { LatencyTracker } from './latency.js'
 import { log } from './logger.js'
-import { ManagerSilenceWatch } from './manager-silence.js'
+import { managerSilenceWatchFor } from './manager-silence.js'
+import {
+    AUTHORING_SILENCE_HINT_MS,
+    AuthoringSilenceHint,
+    authoringSilenceHintInstruction,
+} from './authoring-silence-hint.js'
 import { ManagerSilenceRunner } from './manager-silence-runtime.js'
 import { restoreManagerScript } from './manager-script.js'
 import { createNudgeDeliverer, Nudger, pacingPhaseToNudge } from './nudge.js'
@@ -70,6 +73,7 @@ import { RepetitionGuard } from './repetition.js'
 import { watchTurnForLoop } from './turn-loop.js'
 import { buildResumeChatContext } from './resume-context.js'
 import { createPromptSpeechController, type PromptedSpeech } from './speech-prompt.js'
+import { createSessionTools } from './session-tools.js'
 import { createResumeReaction } from './resume-reaction.js'
 import { TurnTracker } from './turn-tracker.js'
 import { createUnrecoverableEnd, type UnrecoverableReason } from './unrecoverable-end.js'
@@ -86,6 +90,7 @@ import {
 } from './call-runtime.js'
 import { registerShutdownRuntime } from './shutdown-runtime.js'
 import {
+    AUTHORING_SILENT_RESPONSE_NUDGE_INSTRUCTION,
     CLOSING_AFTER_CLIENT_TURN_MS,
     CLOSING_CHECK_INTERVAL_MS,
     CLOSING_SPEAK_AFTER_SILENCE_MS,
@@ -271,11 +276,16 @@ export default defineAgent({
             ...DEFAULT_RESPONSE_WATCHDOG,
             now: () => Date.now(),
         })
-        const silence = new ManagerSilenceWatch({
+        const authoring = sessionConfig.mode === 'authoring'
+        const silence = managerSilenceWatchFor(sessionConfig.mode, {
             silenceMs: config.managerSilenceMs,
             maxPrompts: config.managerSilenceMaxPrompts,
             now: Date.now,
         })
+        const silenceHint = authoring
+            ? new AuthoringSilenceHint({ silenceMs: AUTHORING_SILENCE_HINT_MS, now: Date.now })
+            : null
+        let silenceHintSpeech: PromptedSpeech | null = null
         let managerReplyAwaited = false
         let silentNudgeReply: PromptedSpeech | null = null
         let managerEndTimer: ReturnType<typeof setTimeout> | null = null
@@ -380,26 +390,13 @@ export default defineAgent({
             return 'committed'
         }
 
-        const tools = {
-            end_call: createEndCallTool({
-                sessionId,
-                locale: sessionConfig.locale,
-                mode: sessionConfig.mode,
-                onEndCall: (outcome) => commitHangup(outcome, 'tool'),
-                finishInterruptedFarewell: realtime.canGenerateReply,
-                isPaused: () => callClock.isPaused(),
-            }),
-            ...(sessionConfig.kbLookupEnabled
-                ? {
-                      lookup_docs: createKbLookupTool({
-                          config,
-                          sessionId,
-                          maxCalls: sessionConfig.kbLookupMaxCalls,
-                          locale: sessionConfig.locale,
-                      }),
-                  }
-                : {}),
-        }
+        const tools = createSessionTools({
+            config,
+            sessionConfig,
+            onEndCall: (outcome) => commitHangup(outcome, 'tool'),
+            finishInterruptedFarewell: realtime.canGenerateReply,
+            isPaused: () => callClock.isPaused(),
+        })
 
         const resumeContext = buildResumeChatContext(sessionConfig.history)
         const agent = new LoopGuardedAgent(
@@ -476,29 +473,64 @@ export default defineAgent({
             managerEndNudgeReply !== null ||
             farewellTimer !== null ||
             agentTurnCount === 0 ||
-            silenceRunner.speaking
+            silenceHintSpeech !== null ||
+            (silenceRunner?.speaking ?? false)
 
-        const silenceRunner = new ManagerSilenceRunner({
-            watch: silence,
-            locale: sessionConfig.locale,
-            sessionId,
-            isBlocked: managerSilenceBlocked,
-            promptSpeech,
-            isHangupCommitted: () => hangupCommitted,
-            endCall: () => {
-                clearManagerEndTimer()
-                clearFarewellTimer()
-                hangupCommitted = true
-                endAfterFarewell(agentEndReason(), 'refusal')
-            },
-        })
+        const silenceRunner =
+            silence === null
+                ? null
+                : new ManagerSilenceRunner({
+                      watch: silence,
+                      locale: sessionConfig.locale,
+                      sessionId,
+                      isBlocked: managerSilenceBlocked,
+                      promptSpeech,
+                      isHangupCommitted: () => hangupCommitted,
+                      endCall: () => {
+                          clearManagerEndTimer()
+                          clearFarewellTimer()
+                          hangupCommitted = true
+                          endAfterFarewell(agentEndReason(), 'refusal')
+                      },
+                  })
 
         const cancelSilencePrompt = (): void => {
             if (clientSpeaking) {
                 return
             }
-            if (silenceRunner.cancel()) {
+            if (silenceRunner?.cancel() === true) {
                 log.info('manager silence prompt cancelled, the manager spoke first', { session_id: sessionId })
+            }
+        }
+
+        const markLineSpeech = (): void => {
+            if (silenceHintSpeech === null) {
+                silenceHint?.onSpeech()
+            }
+        }
+
+        const tickSilenceHint = (): void => {
+            if (silenceHint === null || !silenceHint.check(managerSilenceBlocked())) {
+                return
+            }
+            log.info('authoring silence hint spoken', { session_id: sessionId })
+            try {
+                const handle = promptSpeech(authoringSilenceHintInstruction(sessionConfig.locale), { toolChoice: 'none' })
+                silenceHintSpeech = handle
+                void handle
+                    .waitForPlayout()
+                    .catch(() => undefined)
+                    .then(() => {
+                        if (silenceHintSpeech === handle) {
+                            silenceHintSpeech = null
+                        }
+                    })
+            } catch (err: unknown) {
+                silenceHintSpeech = null
+                log.warn('authoring silence hint generation failed', {
+                    session_id: sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
             }
         }
 
@@ -704,8 +736,9 @@ export default defineAgent({
             if (transcript.trim() !== '') {
                 managerSaidWords = true
                 cancelSilencePrompt()
+                markLineSpeech()
                 latency.onManagerTranscript()
-                silence.onManagerActivity()
+                silence?.onManagerActivity()
                 // Gemini sends the final transcript only together with its finished reply, so a
                 // reply that never starts would never arm the watchdog. Other providers finalize
                 // the manager's turn on their own, and their late interim text (GPT-Live lags a
@@ -748,7 +781,7 @@ export default defineAgent({
                 }
                 const elapsedMs = Date.now() - startedAtMs
                 const pacing = pacingTracker.check(elapsedMs)
-                if (pacing.changed) {
+                if (pacing.changed && !authoring) {
                     const trigger = pacingPhaseToNudge(pacing.phase)
                     if (trigger !== null) {
                         nudger.nudge(trigger)
@@ -777,6 +810,7 @@ export default defineAgent({
             lastLineEvent = 'other'
             if (event.newState === 'speaking') {
                 managerSpeaking = true
+                markLineSpeech()
                 // Not a silence reset: Gemini reports input speech the moment a stage-direction
                 // text is sent, so the silence prompt itself would cancel and restart the count.
                 tracker.markSpeechStart('manager')
@@ -824,6 +858,7 @@ export default defineAgent({
             responseWatchdog.onAgentSpeaking(activity === 'speaking')
             if (activity === 'speaking') {
                 clientSpeaking = true
+                markLineSpeech()
                 tracker.markSpeechStart('client')
                 realtimeHealth.onHealthy()
                 responseWatchdog.onAgentActivity()
@@ -833,7 +868,7 @@ export default defineAgent({
                 tracker.markSpeechEnd('client')
             }
             if (event.oldState === 'speaking' && event.newState === 'listening' && !managerSpeaking) {
-                silence.armAfterAgentTurn()
+                silence?.armAfterAgentTurn()
             }
             publisher.state({ agent: activity })
         })
@@ -849,8 +884,13 @@ export default defineAgent({
                 managerReplyAwaited = false
                 clearManagerEndTimer()
                 clearFarewellTimer()
-                const silencePromptCancelled = silenceRunner.cancel()
-                const interrupted = interruptPromptedSpeeches([silentNudgeReply, managerEndNudgeReply, closingSpeech])
+                const silencePromptCancelled = silenceRunner?.cancel() ?? false
+                const interrupted = interruptPromptedSpeeches([
+                    silentNudgeReply,
+                    managerEndNudgeReply,
+                    closingSpeech,
+                    silenceHintSpeech,
+                ])
                 log.info('call paused, spontaneous speech stopped', {
                     session_id: sessionId,
                     silence_prompt_cancelled: silencePromptCancelled,
@@ -863,8 +903,9 @@ export default defineAgent({
             managerReplyAwaited = false
             lastLineActivityAtMs = Date.now()
             lastLineEvent = 'other'
-            silence.restartAfterPause()
-            log.info('call resumed, silence count restarts', { session_id: sessionId, attempts: silence.attempts })
+            silence?.restartAfterPause()
+            silenceHint?.onSpeech()
+            log.info('call resumed, silence count restarts', { session_id: sessionId, attempts: silence?.attempts ?? 0 })
         }
 
         const nudgeSilentModel = (): void => {
@@ -898,7 +939,9 @@ export default defineAgent({
                 // Tools stay available here, unlike the false-interruption recovery below: the
                 // natural way out of a stalled, going-nowhere exchange may be for the client to
                 // say goodbye and hang up itself, and end_call is the only tool it needs for that.
-                const handle = promptSpeech(SILENT_RESPONSE_NUDGE_INSTRUCTION)
+                const handle = promptSpeech(
+                    authoring ? AUTHORING_SILENT_RESPONSE_NUDGE_INSTRUCTION : SILENT_RESPONSE_NUDGE_INSTRUCTION,
+                )
                 silentNudgeReply = handle
                 void handle
                     .waitForPlayout()
@@ -1027,7 +1070,7 @@ export default defineAgent({
         }
 
         const stopCallResources = (): void => {
-            silence.disarm()
+            silence?.disarm()
             clearFarewellTimer()
             clearManagerEndTimer()
             clearRealtimeRecoveryTimer()
@@ -1168,8 +1211,9 @@ export default defineAgent({
                     })
                     presenceAttached = true
                 }
-                const pacingTimer = startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs })
-                control.setPacingTimer(pacingTimer)
+                if (!authoring) {
+                    control.setPacingTimer(startPacingChecks({ tracker: pacingTracker, nudger, startedAtMs }))
+                }
                 const endIfClosedByOrchestrator = createOrchestratorDeadlineProbe({
                     config,
                     sessionId,
@@ -1182,7 +1226,8 @@ export default defineAgent({
                     endAfterFarewell: () => endAfterFarewell('timeout', 'timeout'),
                 })
                 const closingTimer = setInterval(() => {
-                    void silenceRunner.tick()
+                    void silenceRunner?.tick()
+                    tickSilenceHint()
                     if (callClock.isPaused()) {
                         return
                     }

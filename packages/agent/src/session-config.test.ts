@@ -57,14 +57,15 @@ describe('parseAgentConfig locale handling', () => {
         expect(config.realtimeModel).toBe('gemini-live-2.5-flash-preview')
     })
 
-    test('reads the session mode and keeps document lookup off for an authoring interview', () => {
+    test('reads the session mode and keeps the orchestrator document lookup flag in every mode', () => {
         const training = parseAgentConfig({ ...basePayload, mode: 'training', kb_lookup_enabled: true }, 'test-session')
         expect(training.mode).toBe('training')
         expect(training.kbLookupEnabled).toBe(true)
 
         const interview = parseAgentConfig({ ...basePayload, mode: 'authoring', kb_lookup_enabled: true }, 'test-session')
         expect(interview.mode).toBe('authoring')
-        expect(interview.kbLookupEnabled).toBe(false)
+        expect(interview.kbLookupEnabled).toBe(true)
+        expect(parseAgentConfig({ ...basePayload, mode: 'authoring', kb_lookup_enabled: false }, 'test-session').kbLookupEnabled).toBe(false)
 
         expect(parseAgentConfig(basePayload, 'test-session').mode).toBe('free')
     })

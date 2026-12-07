@@ -1,4 +1,5 @@
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
+import type { SessionMode } from './session-config.js'
 
 export type ManagerSilenceDecision =
     | { kind: 'none' }
@@ -80,6 +81,10 @@ export class ManagerSilenceWatch {
     get attempts(): number {
         return this.promptCount
     }
+}
+
+export function managerSilenceWatchFor(mode: SessionMode, options: ManagerSilenceOptions): ManagerSilenceWatch | null {
+    return mode === 'authoring' ? null : new ManagerSilenceWatch(options)
 }
 
 interface ManagerSilenceTexts {

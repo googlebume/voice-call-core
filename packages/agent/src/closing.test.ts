@@ -133,7 +133,7 @@ describe('wrapUpInstruction', () => {
 describe('wrapUpInstruction for a course interview', () => {
     const locales = ['uk', 'en', 'fr', 'de', 'it', 'es'] as const
 
-    test('Marta warns, summarizes and ends with brief_ready, never with a client excuse', () => {
+    test('Olesia warns without a recap and ends with brief_ready, never with a client excuse', () => {
         for (const locale of locales) {
             const first = wrapUpInstruction(1, locale, 'authoring')
             const last = wrapUpInstruction(3, locale, 'authoring')
@@ -144,7 +144,9 @@ describe('wrapUpInstruction for a course interview', () => {
             expect(wrapUpInstruction(9, locale, 'authoring')).toBe(last)
         }
         const uk = wrapUpInstruction(1, 'uk', 'authoring')
-        expect(uk).toContain('підсумуй')
+        expect(uk).toContain('Нічого не підсумовуй')
+        expect(uk).not.toContain('підсумуй почуте')
+        expect(wrapUpInstruction(1, 'en', 'authoring')).toContain('Do not recap')
         expect(uk).not.toContain('побутову причину')
         expect(uk).not.toContain('домовлене')
     })

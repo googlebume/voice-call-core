@@ -194,78 +194,67 @@ const QUESTION_RULE_REMINDER: Record<AgentLocale, string> = {
         'preguntas, tampoco las hagas ahora: di lo mismo como una afirmación y haz una pausa.',
 }
 
-// Wrap-up of a course interview (mode authoring): Marta is the platform's methodologist, not a
-// client, so she warns that about a minute is left, summarizes what she heard and ends with
-// brief_ready, or not_enough_data when the company never said what it sells.
 export const AUTHORING_WRAP_UP_INSTRUCTIONS: Record<AgentLocale, readonly string[]> = {
     uk: [
-        'До кінця інтерв\'ю лишилася приблизно хвилина. Скажи про це одним коротким реченням, підсумуй ' +
-            'почуте у 3-4 реченнях і спитай: «Все правильно? Щось додати?». Дзвінок цією реплікою не завершуй.',
-        'Час інтерв\'ю майже вичерпано. Нових питань не став. Якщо адміністратор уже відповів на підсумок, ' +
-            'подякуй, скажи, що бриф з\'явиться на екрані, і заверши дзвінок з результатом brief_ready; якщо досі ' +
-            'невідомо, що продає компанія (ні з розмови, ні з даних вище), - з результатом not_enough_data.',
-        'Тепер завершуй: одним реченням подякуй і скажи, що бриф з\'явиться на екрані, і після того, як ' +
-            'договориш, заверши дзвінок з результатом brief_ready (not_enough_data, якщо досі невідомо, ' +
-            'що продає компанія). Не чекай відповіді і не став питань.',
+        'До кінця інтерв\'ю лишилася приблизно хвилина. Нічого не підсумовуй і не переказуй: постав лише ' +
+            'одне найважливіше питання, якого ще бракує. Дзвінок цією реплікою не завершуй.',
+        'Час інтерв\'ю майже вичерпано. Нових питань не став і нічого не підсумовуй. Одним реченням подякуй ' +
+            'і заверши дзвінок з результатом brief_ready; якщо досі невідомо, що продає компанія (ні з розмови, ' +
+            'ні з даних вище), - з результатом not_enough_data.',
+        'Тепер завершуй: одним реченням подякуй і, після того як договориш, заверши дзвінок з результатом ' +
+            'brief_ready (not_enough_data, якщо досі невідомо, що продає компанія). Не підсумовуй, не чекай ' +
+            'відповіді і не став питань.',
     ],
     en: [
-        'About a minute of the interview is left. Say so in one short sentence, summarize what you heard ' +
-            'in 3-4 sentences and ask: "Is that right? Anything to add?". Do not end the call with this remark.',
-        'The interview time is almost up. Ask no new questions. If the administrator has answered the ' +
-            'summary, thank them, say that the brief will appear on the screen and end the call with the ' +
-            'outcome brief_ready; if what the company sells is still unknown (neither said nor given above), with not_enough_data.',
-        'Now wrap up: in one sentence thank them and say that the brief will appear on the screen, and ' +
-            'once you have finished speaking, end the call with the outcome brief_ready (not_enough_data ' +
-            'if what the company sells is still unknown). Do not wait for a reply and ask no questions.',
+        'About a minute of the interview is left. Do not recap or retell anything: ask only the one most ' +
+            'important question that is still missing. Do not end the call with this remark.',
+        'The interview time is almost up. Ask no new questions and recap nothing. Thank the administrator ' +
+            'in one sentence and end the call with the outcome brief_ready; if what the company sells is still ' +
+            'unknown (neither said nor given above), with not_enough_data.',
+        'Now wrap up: thank them in one sentence and, once you have finished speaking, end the call with the ' +
+            'outcome brief_ready (not_enough_data if what the company sells is still unknown). Do not recap, ' +
+            'do not wait for a reply and ask no questions.',
     ],
     fr: [
-        'Il reste environ une minute d’entretien. Dis-le en une courte phrase, résume ce que tu as ' +
-            'entendu en 3-4 phrases et demande : « Est-ce correct ? Quelque chose à ajouter ? ». Ne termine ' +
-            'pas l’appel avec cette réplique.',
-        'Le temps de l’entretien est presque écoulé. Ne pose plus de nouvelles questions. Si ' +
-            'l’administrateur a répondu au résumé, remercie-le, dis que le brief apparaîtra à l’écran et ' +
-            'termine l’appel avec le résultat brief_ready ; si ce que vend l’entreprise reste inconnu ' +
-            '(ni dit ni fourni plus haut), avec not_enough_data.',
-        'Maintenant conclus : en une phrase, remercie et dis que le brief apparaîtra à l’écran, puis, une ' +
-            'fois ta réplique terminée, termine l’appel avec le résultat brief_ready (not_enough_data si ce ' +
-            'que vend l’entreprise reste inconnu). N’attends pas de réponse et ne pose pas de questions.',
+        'Il reste environ une minute d’entretien. Ne résume et ne reformule rien : pose seulement la ' +
+            'question la plus importante qui manque encore. Ne termine pas l’appel avec cette réplique.',
+        'Le temps de l’entretien est presque écoulé. Ne pose plus de nouvelles questions et ne résume rien. ' +
+            'Remercie l’administrateur en une phrase et termine l’appel avec le résultat brief_ready ; si ce ' +
+            'que vend l’entreprise reste inconnu (ni dit ni fourni plus haut), avec not_enough_data.',
+        'Maintenant conclus : remercie en une phrase puis, une fois ta réplique terminée, termine l’appel ' +
+            'avec le résultat brief_ready (not_enough_data si ce que vend l’entreprise reste inconnu). Ne ' +
+            'résume pas, n’attends pas de réponse et ne pose pas de questions.',
     ],
     de: [
-        'Vom Interview bleibt etwa eine Minute. Sag das in einem kurzen Satz, fasse das Gehörte in ' +
-            '3-4 Sätzen zusammen und frage: „Stimmt das so? Möchten Sie etwas ergänzen?“. Beende das ' +
-            'Telefonat NICHT mit dieser Äußerung.',
-        'Die Zeit für das Interview ist fast um. Stelle keine neuen Fragen. Wenn der Administrator auf ' +
-            'die Zusammenfassung geantwortet hat, bedanke dich, sag, dass das Briefing auf dem Bildschirm ' +
-            'erscheint, und beende das Telefonat mit dem Ergebnis brief_ready; ist weiterhin unbekannt, was das ' +
-            'Unternehmen verkauft (weder gesagt noch oben angegeben), mit not_enough_data.',
-        'Jetzt abschließen: Bedanke dich in einem Satz und sag, dass das Briefing auf dem Bildschirm ' +
-            'erscheint, und beende das Telefonat, sobald du ausgesprochen hast, mit dem Ergebnis ' +
-            'brief_ready (not_enough_data, wenn weiterhin unbekannt ist, was das Unternehmen verkauft). Warte ' +
-            'auf keine Antwort und stelle keine Fragen.',
+        'Vom Interview bleibt etwa eine Minute. Fasse nichts zusammen und wiederhole nichts: Stelle nur ' +
+            'die eine wichtigste Frage, die noch fehlt. Beende das Telefonat NICHT mit dieser Äußerung.',
+        'Die Zeit für das Interview ist fast um. Stelle keine neuen Fragen und fasse nichts zusammen. ' +
+            'Bedanke dich in einem Satz beim Administrator und beende das Telefonat mit dem Ergebnis ' +
+            'brief_ready; ist weiterhin unbekannt, was das Unternehmen verkauft (weder gesagt noch oben ' +
+            'angegeben), mit not_enough_data.',
+        'Jetzt abschließen: Bedanke dich in einem Satz und beende das Telefonat, sobald du ausgesprochen ' +
+            'hast, mit dem Ergebnis brief_ready (not_enough_data, wenn weiterhin unbekannt ist, was das ' +
+            'Unternehmen verkauft). Fasse nichts zusammen, warte auf keine Antwort und stelle keine Fragen.',
     ],
     it: [
-        'Manca circa un minuto alla fine dell’intervista. Dillo in una breve frase, riassumi ciò che hai ' +
-            'sentito in 3-4 frasi e chiedi: «È corretto? Qualcosa da aggiungere?». Non terminare la ' +
-            'chiamata con questa battuta.',
-        'Il tempo dell’intervista è quasi scaduto. Non fare nuove domande. Se l’amministratore ha ' +
-            'risposto al riepilogo, ringrazia, di’ che il brief apparirà sullo schermo e termina la ' +
-            'chiamata con l’esito brief_ready; se ancora non si sa cosa vende l’azienda (né detto né ' +
-            'indicato sopra), con not_enough_data.',
-        'Ora concludi: in una frase ringrazia e di’ che il brief apparirà sullo schermo e, finita la ' +
-            'battuta, termina la chiamata con l’esito brief_ready (not_enough_data se ancora non si ' +
-            'sa cosa vende l’azienda). Non aspettare risposta e non fare domande.',
+        'Manca circa un minuto alla fine dell’intervista. Non riassumere e non ripetere nulla: fai solo ' +
+            'la domanda più importante che ancora manca. Non terminare la chiamata con questa battuta.',
+        'Il tempo dell’intervista è quasi scaduto. Non fare nuove domande e non riassumere nulla. ' +
+            'Ringrazia l’amministratore in una frase e termina la chiamata con l’esito brief_ready; se ' +
+            'ancora non si sa cosa vende l’azienda (né detto né indicato sopra), con not_enough_data.',
+        'Ora concludi: ringrazia in una frase e, finita la battuta, termina la chiamata con l’esito ' +
+            'brief_ready (not_enough_data se ancora non si sa cosa vende l’azienda). Non riassumere, non ' +
+            'aspettare risposta e non fare domande.',
     ],
     es: [
-        'Queda aproximadamente un minuto de entrevista. Dilo en una frase corta, resume lo que has ' +
-            'escuchado en 3-4 frases y pregunta: «¿Es correcto? ¿Algo que añadir?». No termines la ' +
-            'llamada con esta intervención.',
-        'El tiempo de la entrevista casi se ha agotado. No hagas preguntas nuevas. Si el administrador ' +
-            'ha respondido al resumen, agradécelo, di que el brief aparecerá en la pantalla y termina la ' +
-            'llamada con el resultado brief_ready; si todavía no se sabe qué vende la empresa (ni ' +
-            'se dijo ni consta arriba), con not_enough_data.',
-        'Ahora cierra: en una frase agradece y di que el brief aparecerá en la pantalla y, cuando ' +
-            'termines de hablar, termina la llamada con el resultado brief_ready (not_enough_data si ' +
-            'todavía no se sabe qué vende la empresa). No esperes respuesta ni hagas preguntas.',
+        'Queda aproximadamente un minuto de entrevista. No resumas ni repitas nada: haz solo la pregunta ' +
+            'más importante que todavía falta. No termines la llamada con esta intervención.',
+        'El tiempo de la entrevista casi se ha agotado. No hagas preguntas nuevas ni resumas nada. ' +
+            'Agradece al administrador en una frase y termina la llamada con el resultado brief_ready; si ' +
+            'todavía no se sabe qué vende la empresa (ni se dijo ni consta arriba), con not_enough_data.',
+        'Ahora cierra: agradece en una frase y, cuando termines de hablar, termina la llamada con el ' +
+            'resultado brief_ready (not_enough_data si todavía no se sabe qué vende la empresa). No ' +
+            'resumas, no esperes respuesta ni hagas preguntas.',
     ],
 }
 
@@ -279,7 +268,6 @@ export function wrapUpInstruction(
     const index = Math.min(Math.max(attempt, 1), list.length) - 1
     const instruction = list[index] ?? list[0]!
     if (mode === 'authoring') {
-        // The question reminder is about the client's rule for questions to the manager.
         return instruction
     }
     const reminder = QUESTION_RULE_REMINDER[locale] ?? QUESTION_RULE_REMINDER[AGENT_LOCALE_DEFAULT]

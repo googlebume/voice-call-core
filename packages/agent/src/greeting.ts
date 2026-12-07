@@ -1,3 +1,21 @@
+import { voice, type JobContext } from '@livekit/agents'
+import { RoomEvent } from '@livekit/rtc-node'
+import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
+import { log } from './logger.js'
+import { isCalleeParticipant } from './phone.js'
+import type { ParticipantLike } from './presence.js'
+import type { RealtimeProvider } from './realtime-model.js'
+import {
+    GEMINI_OPENING_INSTRUCTION,
+    GPT_LIVE_OPENING_INSTRUCTION,
+    BROWSER_AUDIO_READY_WAIT_MS,
+    GREETING_MAX_ATTEMPTS,
+    GREETING_MEDIA_SETTLE_MS,
+    GREETING_RETRY_DELAY_MS,
+    GREETING_WAIT_TIMEOUT_MS,
+} from './runtime-constants.js'
+import type { PromptedSpeech } from './speech-prompt.js'
+
 /**
  * The agent is dispatched by the manager's own join, so it usually finds them already in
  * the room - but not always. A reconnecting browser, a slow subscribe or a re-issued token
@@ -53,6 +71,23 @@ export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<
     return outcome
 }
 
+export interface BrowserAudioWaitOptions {
+    waitForParticipant: () => Promise<void>
+    isReady: () => boolean
+    ready: Promise<void>
+    maxWaitMs: number
+    sleep?: (ms: number) => Promise<void>
+}
+
+export async function waitForBrowserAudio(options: BrowserAudioWaitOptions): Promise<void> {
+    await options.waitForParticipant()
+    if (options.isReady()) {
+        return
+    }
+    const sleep = options.sleep ?? defaultSleep
+    await Promise.race([options.ready, sleep(options.maxWaitMs)])
+}
+
 export interface BrowserAudioReadyWaiter {
     waitForListener: () => Promise<void>
     dispose: () => void
@@ -83,12 +118,15 @@ export function createBrowserAudioReadyWaiter(ctx: JobContext): BrowserAudioRead
     ctx.room.on(RoomEvent.DataReceived, onBrowserAudioReady)
 
     return {
-        waitForListener: async (): Promise<void> => {
-            await ctx.waitForParticipant()
-            if (!browserAudioReady) {
-                await browserAudioReadyPromise
-            }
-        },
+        waitForListener: (): Promise<void> =>
+            waitForBrowserAudio({
+                waitForParticipant: async (): Promise<void> => {
+                    await ctx.waitForParticipant()
+                },
+                isReady: () => browserAudioReady,
+                ready: browserAudioReadyPromise,
+                maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            }),
         dispose: (): void => {
             ctx.room.off(RoomEvent.DataReceived, onBrowserAudioReady)
         },
@@ -106,6 +144,7 @@ interface AgentFirstGreetingOptions {
     waitForListener: () => Promise<void>
     hasManagerSpoken: () => boolean
     settleMs?: number
+    retryDelayMs?: number
 }
 
 /** How the opening line is requested: a full-duplex model is directed, every other model asked. */
@@ -121,8 +160,8 @@ export function promptOpening(
 export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): void {
     let greeted = false
     let pendingGreeting: PromptedSpeech | null = null
-    const cancelUnplayedGreeting = (event: { newState: voice.UserState }): void => {
-        if (event.newState !== 'speaking' || greeted || pendingGreeting === null) {
+    const dropUnplayedGreeting = (): void => {
+        if (greeted || pendingGreeting === null) {
             return
         }
         try {
@@ -135,6 +174,11 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
         }
         pendingGreeting = null
     }
+    const cancelUnplayedGreeting = (event: { newState: voice.UserState }): void => {
+        if (event.newState === 'speaking') {
+            dropUnplayedGreeting()
+        }
+    }
     options.session.on(voice.AgentSessionEventTypes.UserStateChanged, cancelUnplayedGreeting)
     options.session.on(voice.AgentSessionEventTypes.AgentStateChanged, (event) => {
         if (event.newState === 'speaking') {
@@ -146,6 +190,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             )
         }
     })
+    const maxAttempts = options.directSpeech === null ? GREETING_MAX_ATTEMPTS : 1
     const greetWithRetry = (attempt: number): void => {
         if (options.hasManagerSpoken()) {
             log.info('agent-first greeting skipped because the manager spoke first', {
@@ -153,6 +198,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             })
             return
         }
+        log.info('agent-first greeting requested', { session_id: options.sessionId, attempt })
         pendingGreeting = promptOpening(options)
         setTimeout(() => {
             if (greeted) {
@@ -169,10 +215,12 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
                 session_id: options.sessionId,
                 attempt,
             })
-            if (attempt < GREETING_MAX_ATTEMPTS) {
-                greetWithRetry(attempt + 1)
+            if (attempt >= maxAttempts) {
+                return
             }
-        }, GREETING_RETRY_DELAY_MS)
+            dropUnplayedGreeting()
+            greetWithRetry(attempt + 1)
+        }, options.retryDelayMs ?? GREETING_RETRY_DELAY_MS)
     }
     void greetOnManagerJoin({
         waitForManager: options.waitForListener,
@@ -216,19 +264,3 @@ export function startResumeGreeting(options: ResumeGreetingOptions): void {
         },
     })
 }
-import { voice, type JobContext } from '@livekit/agents'
-import { RoomEvent } from '@livekit/rtc-node'
-import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
-import { log } from './logger.js'
-import { isCalleeParticipant } from './phone.js'
-import type { ParticipantLike } from './presence.js'
-import type { RealtimeProvider } from './realtime-model.js'
-import {
-    GEMINI_OPENING_INSTRUCTION,
-    GPT_LIVE_OPENING_INSTRUCTION,
-    GREETING_MAX_ATTEMPTS,
-    GREETING_MEDIA_SETTLE_MS,
-    GREETING_RETRY_DELAY_MS,
-    GREETING_WAIT_TIMEOUT_MS,
-} from './runtime-constants.js'
-import type { PromptedSpeech } from './speech-prompt.js'

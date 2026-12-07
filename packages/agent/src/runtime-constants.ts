@@ -45,6 +45,8 @@ export const GREETING_WAIT_TIMEOUT_MS = 15_000
 // the provider speak into a track the browser has not subscribed to yet.
 export const GREETING_MEDIA_SETTLE_MS = 1_250
 
+export const BROWSER_AUDIO_READY_WAIT_MS = 3_000
+
 // Gemini publishes its first native-audio track together with the first audio frame. A lone
 // "Алло" can finish before the browser has subscribed; a short second sentence keeps that first
 // track alive long enough for the greeting to be heard.
@@ -73,6 +75,9 @@ export const GEMINI_INTERRUPTED_REPLY_INSTRUCTION =
 // reaction, the call is treated as unrecoverable instead of leaving the caller talking to dead air.
 export const SILENT_RESPONSE_NUDGE_INSTRUCTION =
     'Ти довго мовчав після останньої репліки співрозмовника. Відреагуй природно, одним-двома реченнями, по суті того, що щойно сказали. Якщо розмову природно нема куди продовжувати - наприклад, співрозмовник щойно дав зрозуміти, що не зацікавлений, або перейшов у тон, з яким далі говорити нема сенсу, - скажи коротке прощання в ролі й у тому самому ході мовчки заверши дзвінок з результатом «відмова». Не згадуй технічну проблему, не вибачайся за мовчання і не став зайвих запитань.'
+
+export const AUTHORING_SILENT_RESPONSE_NUDGE_INSTRUCTION =
+    'You have been silent for a while after the administrator spoke. React naturally in one or two sentences to what they just said and go on with the interview. Do not mention a technical problem, do not apologise for the silence and do not end the call.'
 
 // google.realtime.RealtimeModel's own generateReply() has a fixed 5s wait for a
 // "generation_created" event and rejects past it as an unhandled rejection the framework
