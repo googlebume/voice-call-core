@@ -1,6 +1,7 @@
 import { voice } from '@livekit/agents'
 import { describe, expect, test } from 'bun:test'
 import {
+    AGENT_AUDIO_SUBSCRIBED,
     greetOnManagerJoin,
     promptOpening,
     startAgentFirstGreeting,
@@ -362,5 +363,47 @@ describe('waitForBrowserAudio', () => {
         })
 
         expect(waits.sort((a, b) => a - b)).toEqual([BROWSER_AUDIO_READY_WAIT_MS, AGENT_AUDIO_SUBSCRIBED_WAIT_MS])
+    })
+})
+
+describe('greeting settle after the agent audio subscription', () => {
+    test('a confirmed subscription uses the short settle instead of the blind one', async () => {
+        const waits: number[] = []
+        await greetOnManagerJoin({
+            waitForManager: () => Promise.resolve(AGENT_AUDIO_SUBSCRIBED),
+            greet: () => undefined,
+            timeoutMs: 5_000,
+            settleMs: 1_250,
+            subscribedSettleMs: 300,
+            sleep: (ms) => {
+                if (ms === 5_000) {
+                    return never()
+                }
+                waits.push(ms)
+                return Promise.resolve()
+            },
+        })
+
+        expect(waits).toEqual([300])
+    })
+
+    test('an unconfirmed subscription keeps the full settle', async () => {
+        const waits: number[] = []
+        await greetOnManagerJoin({
+            waitForManager: () => Promise.resolve(undefined),
+            greet: () => undefined,
+            timeoutMs: 5_000,
+            settleMs: 1_250,
+            subscribedSettleMs: 300,
+            sleep: (ms) => {
+                if (ms === 5_000) {
+                    return never()
+                }
+                waits.push(ms)
+                return Promise.resolve()
+            },
+        })
+
+        expect(waits).toEqual([1_250])
     })
 })

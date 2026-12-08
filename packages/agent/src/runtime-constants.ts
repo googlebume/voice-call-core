@@ -45,6 +45,10 @@ export const GREETING_WAIT_TIMEOUT_MS = 15_000
 // the provider speak into a track the browser has not subscribed to yet.
 export const GREETING_MEDIA_SETTLE_MS = 1_250
 
+// Once LocalTrackSubscribed confirms the browser receives the agent audio, the blind settle above
+// is not needed; this short margin only lets the browser attach the track before the first word.
+export const GREETING_SUBSCRIBED_SETTLE_MS = 300
+
 export const BROWSER_AUDIO_READY_WAIT_MS = 3_000
 
 // LiveKit does not play any agent audio until the browser subscribes to the agent's track, so

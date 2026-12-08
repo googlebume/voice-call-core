@@ -13,6 +13,7 @@ import {
     GREETING_MAX_ATTEMPTS,
     GREETING_MEDIA_SETTLE_MS,
     GREETING_RETRY_DELAY_MS,
+    GREETING_SUBSCRIBED_SETTLE_MS,
     GREETING_WAIT_TIMEOUT_MS,
 } from './runtime-constants.js'
 import type { PromptedSpeech } from './speech-prompt.js'
@@ -26,6 +27,9 @@ import type { PromptedSpeech } from './speech-prompt.js'
 
 export type GreetingOutcome = 'greeted' | 'timeout' | 'error'
 
+/** What the listener wait resolves to once the browser is confirmed to receive the agent audio. */
+export const AGENT_AUDIO_SUBSCRIBED = 'agent_audio_subscribed'
+
 export interface GreetOnManagerJoinDeps {
     /** Resolves once the manager's participant is in the room. */
     waitForManager: () => Promise<unknown>
@@ -33,6 +37,11 @@ export interface GreetOnManagerJoinDeps {
     timeoutMs: number
     /** Give the browser time to subscribe to the newly published audio track. */
     settleMs?: number
+    /**
+     * Used instead of settleMs when the wait resolved to AGENT_AUDIO_SUBSCRIBED: the subscription
+     * the blind settle stood in for is already confirmed, only attaching the audio is left.
+     */
+    subscribedSettleMs?: number
     /** Injected so the wait is testable without real timers. */
     sleep?: (ms: number) => Promise<void>
     onOutcome?: (outcome: GreetingOutcome) => void
@@ -53,6 +62,7 @@ function defaultSleep(ms: number): Promise<void> {
 export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<GreetingOutcome> {
     const sleep = deps.sleep ?? defaultSleep
     let outcome: GreetingOutcome
+    let subscribed = false
 
     try {
         const arrived = await Promise.race([
@@ -60,13 +70,15 @@ export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<
             sleep(deps.timeoutMs).then(() => TIMED_OUT),
         ])
         outcome = arrived === TIMED_OUT ? 'timeout' : 'greeted'
+        subscribed = arrived === AGENT_AUDIO_SUBSCRIBED
     } catch {
         outcome = 'error'
     }
 
     deps.onOutcome?.(outcome)
-    if ((deps.settleMs ?? 0) > 0) {
-        await sleep(deps.settleMs as number)
+    const settleMs = subscribed ? (deps.subscribedSettleMs ?? deps.settleMs ?? 0) : (deps.settleMs ?? 0)
+    if (settleMs > 0) {
+        await sleep(settleMs)
     }
     deps.greet()
     return outcome
@@ -103,7 +115,8 @@ export async function waitForBrowserAudio(options: BrowserAudioWaitOptions): Pro
 }
 
 export interface BrowserAudioReadyWaiter {
-    waitForListener: () => Promise<void>
+    /** Resolves to AGENT_AUDIO_SUBSCRIBED when the browser has subscribed to the agent audio. */
+    waitForListener: () => Promise<typeof AGENT_AUDIO_SUBSCRIBED | undefined>
     dispose: () => void
 }
 
@@ -145,7 +158,7 @@ export function createBrowserAudioReadyWaiter(ctx: JobContext, sessionId: string
     ctx.room.on(RoomEvent.LocalTrackSubscribed, onLocalTrackSubscribed)
 
     return {
-        waitForListener: async (): Promise<void> => {
+        waitForListener: async (): Promise<typeof AGENT_AUDIO_SUBSCRIBED | undefined> => {
             const startedAt = Date.now()
             await waitForBrowserAudio({
                 waitForParticipant: async (): Promise<void> => {
@@ -164,6 +177,7 @@ export function createBrowserAudioReadyWaiter(ctx: JobContext, sessionId: string
                 agent_audio_subscribed: agentAudioSubscribed,
                 waited_ms: Date.now() - startedAt,
             })
+            return agentAudioSubscribed ? AGENT_AUDIO_SUBSCRIBED : undefined
         },
         dispose: (): void => {
             ctx.room.off(RoomEvent.DataReceived, onBrowserAudioReady)
@@ -180,7 +194,7 @@ interface AgentFirstGreetingOptions {
     /** A full-duplex model is directed rather than asked, so it can hear a manager who is
      * already talking and answer them instead of greeting over them. */
     directSpeech: ((instruction: string) => PromptedSpeech) | null
-    waitForListener: () => Promise<void>
+    waitForListener: () => Promise<unknown>
     hasManagerSpoken: () => boolean
     settleMs?: number
     retryDelayMs?: number
@@ -268,6 +282,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
         },
         timeoutMs: GREETING_WAIT_TIMEOUT_MS,
         settleMs: options.settleMs ?? GREETING_MEDIA_SETTLE_MS,
+        subscribedSettleMs: options.settleMs ?? GREETING_SUBSCRIBED_SETTLE_MS,
         onOutcome: (outcome) => {
             if (outcome === 'greeted') {
                 return
@@ -282,7 +297,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
 
 interface ResumeGreetingOptions {
     sessionId: string
-    waitForListener: () => Promise<void>
+    waitForListener: () => Promise<unknown>
     greet: () => void
 }
 
@@ -292,6 +307,7 @@ export function startResumeGreeting(options: ResumeGreetingOptions): void {
         greet: options.greet,
         timeoutMs: GREETING_WAIT_TIMEOUT_MS,
         settleMs: GREETING_MEDIA_SETTLE_MS,
+        subscribedSettleMs: GREETING_SUBSCRIBED_SETTLE_MS,
         onOutcome: (outcome) => {
             if (outcome === 'greeted') {
                 return
