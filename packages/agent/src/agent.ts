@@ -240,7 +240,7 @@ export default defineAgent({
         // audio can start in that gap, leaving the opening turn text-only. The browser sends this
         // acknowledgement after `startAudio()`; the existing greeting timeout remains a fallback
         // for older browser builds that do not yet send it.
-        const greetingListener = phoneCall ? null : createBrowserAudioReadyWaiter(ctx)
+        const greetingListener = phoneCall ? null : createBrowserAudioReadyWaiter(ctx, sessionId)
         const waitForGreetingListener = greetingListener?.waitForListener ?? ((): Promise<void> => Promise.resolve())
         const disposeGreetingListener = (): void => {
             greetingListener?.dispose()

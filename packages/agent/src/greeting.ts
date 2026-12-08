@@ -1,5 +1,5 @@
 import { voice, type JobContext } from '@livekit/agents'
-import { RoomEvent } from '@livekit/rtc-node'
+import { RoomEvent, TrackKind, type LocalTrack } from '@livekit/rtc-node'
 import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
 import { log } from './logger.js'
 import { isCalleeParticipant } from './phone.js'
@@ -8,6 +8,7 @@ import type { RealtimeProvider } from './realtime-model.js'
 import {
     GEMINI_OPENING_INSTRUCTION,
     GPT_LIVE_OPENING_INSTRUCTION,
+    AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
     BROWSER_AUDIO_READY_WAIT_MS,
     GREETING_MAX_ATTEMPTS,
     GREETING_MEDIA_SETTLE_MS,
@@ -76,16 +77,29 @@ export interface BrowserAudioWaitOptions {
     isReady: () => boolean
     ready: Promise<void>
     maxWaitMs: number
+    /**
+     * LiveKit holds every agent audio frame until the browser has subscribed to the agent's
+     * track, while the reply text goes out at once. A reply requested before that subscription
+     * shows up in the transcript but is not heard yet, and a manager who says "Алло?" into the
+     * silence cancels it as unplayed. So the first line also waits for the subscription.
+     */
+    isSubscribed?: () => boolean
+    subscribed?: Promise<void>
+    maxSubscribeWaitMs?: number
     sleep?: (ms: number) => Promise<void>
 }
 
 export async function waitForBrowserAudio(options: BrowserAudioWaitOptions): Promise<void> {
     await options.waitForParticipant()
-    if (options.isReady()) {
-        return
-    }
     const sleep = options.sleep ?? defaultSleep
-    await Promise.race([options.ready, sleep(options.maxWaitMs)])
+    const waits: Promise<unknown>[] = []
+    if (!options.isReady()) {
+        waits.push(Promise.race([options.ready, sleep(options.maxWaitMs)]))
+    }
+    if (options.subscribed !== undefined && options.isSubscribed?.() !== true) {
+        waits.push(Promise.race([options.subscribed, sleep(options.maxSubscribeWaitMs ?? options.maxWaitMs)]))
+    }
+    await Promise.all(waits)
 }
 
 export interface BrowserAudioReadyWaiter {
@@ -93,11 +107,16 @@ export interface BrowserAudioReadyWaiter {
     dispose: () => void
 }
 
-export function createBrowserAudioReadyWaiter(ctx: JobContext): BrowserAudioReadyWaiter {
+export function createBrowserAudioReadyWaiter(ctx: JobContext, sessionId: string): BrowserAudioReadyWaiter {
     let browserAudioReady = false
     let resolveBrowserAudioReady!: () => void
     const browserAudioReadyPromise = new Promise<void>((resolve) => {
         resolveBrowserAudioReady = resolve
+    })
+    let agentAudioSubscribed = false
+    let resolveAgentAudioSubscribed!: () => void
+    const agentAudioSubscribedPromise = new Promise<void>((resolve) => {
+        resolveAgentAudioSubscribed = resolve
     })
     const onBrowserAudioReady = (
         _payload: Uint8Array,
@@ -115,20 +134,40 @@ export function createBrowserAudioReadyWaiter(ctx: JobContext): BrowserAudioRead
         browserAudioReady = true
         resolveBrowserAudioReady()
     }
+    const onLocalTrackSubscribed = (track: LocalTrack): void => {
+        if (track.kind !== TrackKind.KIND_AUDIO) {
+            return
+        }
+        agentAudioSubscribed = true
+        resolveAgentAudioSubscribed()
+    }
     ctx.room.on(RoomEvent.DataReceived, onBrowserAudioReady)
+    ctx.room.on(RoomEvent.LocalTrackSubscribed, onLocalTrackSubscribed)
 
     return {
-        waitForListener: (): Promise<void> =>
-            waitForBrowserAudio({
+        waitForListener: async (): Promise<void> => {
+            const startedAt = Date.now()
+            await waitForBrowserAudio({
                 waitForParticipant: async (): Promise<void> => {
                     await ctx.waitForParticipant()
                 },
                 isReady: () => browserAudioReady,
                 ready: browserAudioReadyPromise,
                 maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
-            }),
+                isSubscribed: () => agentAudioSubscribed,
+                subscribed: agentAudioSubscribedPromise,
+                maxSubscribeWaitMs: AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
+            })
+            log.info('greeting listener wait finished', {
+                session_id: sessionId,
+                browser_audio_ready: browserAudioReady,
+                agent_audio_subscribed: agentAudioSubscribed,
+                waited_ms: Date.now() - startedAt,
+            })
+        },
         dispose: (): void => {
             ctx.room.off(RoomEvent.DataReceived, onBrowserAudioReady)
+            ctx.room.off(RoomEvent.LocalTrackSubscribed, onLocalTrackSubscribed)
         },
     }
 }

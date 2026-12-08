@@ -8,6 +8,7 @@ import {
     type GreetingOutcome,
 } from './greeting.js'
 import {
+    AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
     BROWSER_AUDIO_READY_WAIT_MS,
     GEMINI_OPENING_INSTRUCTION,
     GPT_LIVE_OPENING_INSTRUCTION,
@@ -300,5 +301,66 @@ describe('waitForBrowserAudio', () => {
         })
 
         expect(waits).toEqual([])
+    })
+
+    test('the first line waits until the browser has subscribed to the agent audio', async () => {
+        const order: string[] = []
+        let subscribe!: () => void
+        const subscribed = new Promise<void>((resolve) => {
+            subscribe = resolve
+        })
+        const waiting = waitForBrowserAudio({
+            waitForParticipant: () => Promise.resolve(),
+            isReady: () => true,
+            ready: never(),
+            maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            isSubscribed: () => false,
+            subscribed,
+            maxSubscribeWaitMs: AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
+            sleep: never,
+        }).then(() => order.push('done'))
+
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(order).toEqual([])
+        subscribe()
+        await waiting
+        expect(order).toEqual(['done'])
+    })
+
+    test('an already subscribed track is not waited for', async () => {
+        const waits: number[] = []
+        await waitForBrowserAudio({
+            waitForParticipant: () => Promise.resolve(),
+            isReady: () => true,
+            ready: never(),
+            maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            isSubscribed: () => true,
+            subscribed: never(),
+            maxSubscribeWaitMs: AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
+            sleep: async (ms) => {
+                waits.push(ms)
+            },
+        })
+
+        expect(waits).toEqual([])
+    })
+
+    test('a subscription that never lands is waited for at most the cap', async () => {
+        const waits: number[] = []
+        await waitForBrowserAudio({
+            waitForParticipant: () => Promise.resolve(),
+            isReady: () => false,
+            ready: never(),
+            maxWaitMs: BROWSER_AUDIO_READY_WAIT_MS,
+            isSubscribed: () => false,
+            subscribed: never(),
+            maxSubscribeWaitMs: AGENT_AUDIO_SUBSCRIBED_WAIT_MS,
+            sleep: async (ms) => {
+                waits.push(ms)
+            },
+        })
+
+        expect(waits.sort((a, b) => a - b)).toEqual([BROWSER_AUDIO_READY_WAIT_MS, AGENT_AUDIO_SUBSCRIBED_WAIT_MS])
     })
 })

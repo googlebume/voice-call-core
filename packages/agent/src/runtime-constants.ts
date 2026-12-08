@@ -47,6 +47,11 @@ export const GREETING_MEDIA_SETTLE_MS = 1_250
 
 export const BROWSER_AUDIO_READY_WAIT_MS = 3_000
 
+// LiveKit does not play any agent audio until the browser subscribes to the agent's track, so
+// requesting the first line earlier only risks a greeting that is shown but never heard. Past
+// this cap the line is requested anyway: LiveKit still delivers it once the subscription lands.
+export const AGENT_AUDIO_SUBSCRIBED_WAIT_MS = 8_000
+
 // Gemini publishes its first native-audio track together with the first audio frame. A lone
 // "Алло" can finish before the browser has subscribed; a short second sentence keeps that first
 // track alive long enough for the greeting to be heard.
