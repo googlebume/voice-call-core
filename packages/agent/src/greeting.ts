@@ -14,6 +14,7 @@ import {
     GREETING_MEDIA_SETTLE_MS,
     GREETING_RETRY_DELAY_MS,
     GREETING_SUBSCRIBED_SETTLE_MS,
+    GPT_LIVE_GREETING_RETRY_DELAY_MS,
     GREETING_WAIT_TIMEOUT_MS,
 } from './runtime-constants.js'
 import type { PromptedSpeech } from './speech-prompt.js'
@@ -243,7 +244,18 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             )
         }
     })
-    const maxAttempts = options.directSpeech === null ? GREETING_MAX_ATTEMPTS : 1
+    // A generation the model started on its own (GPT-Live opens one when its first audio arrives,
+    // Gemini when it acts on the text prompt) is already on its way to the speaker: asking again
+    // then would only make the client greet twice.
+    let replyStarted = false
+    options.session.on(voice.AgentSessionEventTypes.SpeechCreated, (event) => {
+        if (!event.userInitiated) {
+            replyStarted = true
+        }
+    })
+    const retryDelayMs =
+        options.retryDelayMs ??
+        (options.directSpeech === null ? GREETING_RETRY_DELAY_MS : GPT_LIVE_GREETING_RETRY_DELAY_MS)
     const greetWithRetry = (attempt: number): void => {
         if (options.hasManagerSpoken()) {
             log.info('agent-first greeting skipped because the manager spoke first', {
@@ -252,9 +264,17 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             return
         }
         log.info('agent-first greeting requested', { session_id: options.sessionId, attempt })
+        replyStarted = false
         pendingGreeting = promptOpening(options)
         setTimeout(() => {
             if (greeted) {
+                return
+            }
+            if (replyStarted) {
+                log.info('agent-first greeting is still on its way, not requested again', {
+                    session_id: options.sessionId,
+                    attempt,
+                })
                 return
             }
             if (options.hasManagerSpoken()) {
@@ -268,12 +288,12 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
                 session_id: options.sessionId,
                 attempt,
             })
-            if (attempt >= maxAttempts) {
+            if (attempt >= GREETING_MAX_ATTEMPTS) {
                 return
             }
             dropUnplayedGreeting()
             greetWithRetry(attempt + 1)
-        }, options.retryDelayMs ?? GREETING_RETRY_DELAY_MS)
+        }, retryDelayMs)
     }
     void greetOnManagerJoin({
         waitForManager: options.waitForListener,

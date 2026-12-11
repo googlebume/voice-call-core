@@ -153,6 +153,10 @@ export function createRealtimeSession(
     )
     const session = new voice.AgentSession({
         llm: realtime.llm,
+        // The provider detects turns itself; the SDK's default local VAD and end-of-turn model
+        // would only be ignored (see skipLocalInferencePreload).
+        vad: null,
+        turnHandling: { turnDetection: null },
         ...(realtime.provider === 'gemini'
             ? { forwardAudioIdleTimeout: GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS }
             : {}),

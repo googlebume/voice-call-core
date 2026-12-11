@@ -45,6 +45,7 @@ import {
 } from './pause-guard.js'
 import { runLineCheckJob } from './line-check-runtime.js'
 import {
+    PHONE_FIRST_LINE_RETRY_MS,
     PhoneTiming,
     acceptsControlMessages,
     isPhoneChannel,
@@ -1305,6 +1306,7 @@ export default defineAgent({
                         waitForListener: () => Promise.resolve(),
                         hasManagerSpoken: managerHasSpoken,
                         settleMs: 0,
+                        retryDelayMs: PHONE_FIRST_LINE_RETRY_MS,
                     })
                 } else if (sessionConfig.isResume) {
                     // Та сама причина, що й у привітання: репліка, вимовлена до того, як браузер

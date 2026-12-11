@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { ServerOptions } from '@livekit/agents'
-import { buildServerOptions, computeLoad, createJobLimitedLoad } from './worker-load.js'
+import {
+    LOCAL_INFERENCE_PRELOAD_ENV,
+    buildServerOptions,
+    computeLoad,
+    createJobLimitedLoad,
+    skipLocalInferencePreload,
+} from './worker-load.js'
 
 const LOAD_THRESHOLD = 0.75
 const CPU_LOAD = 0.2
@@ -76,5 +82,19 @@ describe('buildServerOptions', () => {
 
         expect(built.loadFunc).not.toBe(current.loadFunc)
         expect({ ...built, loadFunc: null }).toEqual({ ...current, loadFunc: null })
+    })
+})
+
+describe('skipLocalInferencePreload', () => {
+    test.each([undefined, '', '  '])('an unset value (%p) turns the preload off', (value) => {
+        const env: NodeJS.ProcessEnv = value === undefined ? {} : { [LOCAL_INFERENCE_PRELOAD_ENV]: value }
+        skipLocalInferencePreload(env)
+        expect(env[LOCAL_INFERENCE_PRELOAD_ENV]).toBe('false')
+    })
+
+    test('an explicit value from the environment is kept', () => {
+        const env: NodeJS.ProcessEnv = { [LOCAL_INFERENCE_PRELOAD_ENV]: 'true' }
+        skipLocalInferencePreload(env)
+        expect(env[LOCAL_INFERENCE_PRELOAD_ENV]).toBe('true')
     })
 })

@@ -97,6 +97,10 @@ export const AUTHORING_SILENT_RESPONSE_NUDGE_INSTRUCTION =
 // clears that 5s window before we decide the attempt failed and retry.
 export const GREETING_RETRY_DELAY_MS = 6_000
 export const GREETING_MAX_ATTEMPTS = 2
+// GPT-Live usually answers its opening direction within two seconds. A direction cannot be taken
+// back, so the second one goes out only after a wider margin and only if no reply audio has arrived
+// by then; without it a lost direction (no live session yet, a reconnect) left the client mute.
+export const GPT_LIVE_GREETING_RETRY_DELAY_MS = 8_000
 
 // How long the call waits out a manager who left the room. A page reload is back within a couple of
 // seconds; this has to cover a slow one and still stay below LIVEKIT_ROOM_DEPARTURE_TIMEOUT, which

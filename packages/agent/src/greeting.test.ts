@@ -156,7 +156,7 @@ describe('promptOpening', () => {
 })
 
 
-type Listener = (event: { newState: string }) => void
+type Listener = (event: { newState?: string; userInitiated?: boolean }) => void
 
 class FakeSession {
     private readonly listeners = new Map<string, Set<Listener>>()
@@ -174,6 +174,12 @@ class FakeSession {
     emit(event: string, newState: string): void {
         for (const listener of Array.from(this.listeners.get(event) ?? [])) {
             listener({ newState })
+        }
+    }
+
+    emitSpeechCreated(userInitiated: boolean): void {
+        for (const listener of Array.from(this.listeners.get(voice.AgentSessionEventTypes.SpeechCreated) ?? [])) {
+            listener({ userInitiated })
         }
     }
 
@@ -256,11 +262,29 @@ describe('startAgentFirstGreeting', () => {
         expect(rig.timeline).toEqual(['request 1'])
     })
 
-    test('a full-duplex model gets its opening direction once', async () => {
+    test('a full-duplex model whose opening direction got no reply is directed once more', async () => {
         const rig = startGreeting(true)
         await wait(60)
 
+        expect(rig.timeline).toEqual(['request 1', 'interrupt 1', 'request 2'])
+    })
+
+    test('a reply the model already started is not requested again, so the client greets once', async () => {
+        const rig = startGreeting(true)
+        await wait(1)
+        rig.session.emitSpeechCreated(false)
+        await wait(60)
+
         expect(rig.timeline).toEqual(['request 1'])
+    })
+
+    test('the speech handle of the request itself does not count as a started reply', async () => {
+        const rig = startGreeting(false)
+        await wait(1)
+        rig.session.emitSpeechCreated(true)
+        await wait(60)
+
+        expect(rig.timeline).toEqual(['request 1', 'interrupt 1', 'request 2'])
     })
 
     test('the manager speaking first drops the unplayed greeting', async () => {
