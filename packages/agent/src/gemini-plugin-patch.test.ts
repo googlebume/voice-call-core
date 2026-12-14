@@ -16,12 +16,15 @@ describe('patched @livekit/agents-plugin-google', () => {
         expect(source).toContain('serverContent.generationComplete || serverContent.interrupted')
     })
 
-    test('a transient server close reconnects instead of killing the call', () => {
+    test('an abnormal server close reconnects through the upstream restart path', () => {
         const source = geminiRealtimeSource()
+        const onClose = source.slice(source.indexOf('onclose: (event) => {'))
+        const abnormalClose = onClose.slice(0, onClose.indexOf('} else {'))
 
-        expect(source).toContain('const transient = [1001, 1006, 1011, 1013].includes(event.code) || entityLost;')
-        expect(source).toMatch(/if \(transient\) \{\n\s*this\.markRestartNeeded\(\);/)
-        expect(source).toContain('retryable: transient,')
+        expect(abnormalClose).toContain('if (event.code !== WS_CLOSE_NORMAL) {')
+        expect(abnormalClose).toMatch(/this\.#sessionError = error;\n\s*this\.markRestartNeeded\(true\);/)
+        expect(source).toContain('if (!onError) this.freshSessionNeeded = true;')
+        expect(source).not.toContain('const transient =')
     })
 
     test('a live session lost by the server reconnects without its stale resumption handle', () => {
@@ -30,20 +33,31 @@ describe('patched @livekit/agents-plugin-google', () => {
         expect(source).toContain(
             'const entityLost = event.code === 1008 && !!this.sessionResumptionHandle && (event.reason || "").includes("Requested entity was not found");',
         )
-        expect(source).toMatch(/if \(entityLost\) \{\n\s*this\.sessionResumptionHandle = void 0;/)
+        expect(source).toMatch(
+            /if \(entityLost && !connected\.stale && !this\.#closed\) \{\n\s*this\.sessionResumptionHandle = void 0;\n\s*this\.resumptionChatCtx = void 0;\n\s*\}/,
+        )
+        expect(source.indexOf('const entityLost =')).toBeLessThan(source.indexOf('this.#sessionError = error;'))
     })
 
-    test('a resumed Gemini session does not replay history as an unfinished turn', () => {
+    test('a resumed Gemini session replays only the history added since its resumption handle', () => {
         const source = geminiRealtimeSource()
 
-        expect(source).toContain('if (turns.length > 0 && !this.sessionResumptionHandle) {')
+        expect(source).toContain('this.resumptionChatCtx = this._chatCtx.copy();')
+        expect(source).toMatch(
+            /if \(this\.sessionResumptionHandle && this\.resumptionChatCtx\) \{\n\s*replayCtx = llm\.ChatContext\.empty\(\);\n\s*const diffOps = llm\.computeChatCtxDiff\(this\.resumptionChatCtx, this\._chatCtx\);/,
+        )
+        expect(source).toContain('const [turns] = await replayCtx.copy({')
+        expect(source).not.toContain('if (turns.length > 0 && !this.sessionResumptionHandle) {')
     })
 
     test('the model can prompt its live session with realtime text', () => {
         const source = geminiRealtimeSource()
 
-        expect(source).toContain('this.activeRealtimeSession = session;')
+        expect(source).toMatch(
+            /const session = new RealtimeSession\(this, options\);\n\s*this\.#sessions\.add\(session\);\n\s*this\.activeRealtimeSession = session;/,
+        )
         expect(source).toContain('sendRealtimeText(text) {')
+        expect(source).toContain('session.sendClientEvent({ type: "realtime_input", value: { text } });')
     })
 
     test('server voice activity drives speech start so a new reply is not treated as an interruption', () => {

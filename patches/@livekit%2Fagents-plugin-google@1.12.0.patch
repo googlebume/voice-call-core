@@ -1,0 +1,358 @@
+diff --git a/dist/realtime/realtime_api.cjs b/dist/realtime/realtime_api.cjs
+index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304a92cf911 100644
+--- a/dist/realtime/realtime_api.cjs
++++ b/dist/realtime/realtime_api.cjs
+@@ -228,8 +228,17 @@ class RealtimeModel extends import_agents.llm.RealtimeModel {
+   session(options) {
+     const session = new RealtimeSession(this, options);
+     this.#sessions.add(session);
++    this.activeRealtimeSession = session;
+     return session;
+   }
++  sendRealtimeText(text) {
++    const session = this.activeRealtimeSession;
++    if (session === undefined) {
++      return false;
++    }
++    session.sendClientEvent({ type: "realtime_input", value: { text } });
++    return true;
++  }
+   /**
+    * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
+    * its connection loop ends.
+@@ -291,6 +300,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+   hasReceivedAudioInput = false;
+   pendingInterruptText = false;
+   earlyCompletionPending = false;
++  serverVoiceActivity = false;
+   pendingToolCallIds = /* @__PURE__ */ new Set();
+   // A blocking tool result went out and Gemini has not started its reply yet.
+   awaitingToolReply = false;
+@@ -799,6 +809,11 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+             },
+             onclose: (event) => {
+               if (event.code !== WS_CLOSE_NORMAL) {
++                const entityLost = event.code === 1008 && !!this.sessionResumptionHandle && (event.reason || "").includes("Requested entity was not found");
++                if (entityLost && !connected.stale && !this.#closed) {
++                  this.sessionResumptionHandle = void 0;
++                  this.resumptionChatCtx = void 0;
++                }
+                 const isTruncated = event.reason && event.reason.length >= 120;
+                 const truncationNote = isTruncated ? " (message may be truncated - check model name and API permissions)" : "";
+                 const errorMsg = event.reason || `WebSocket closed with code ${event.code}`;
+@@ -1069,9 +1084,19 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+     } finally {
+       unlock();
+     }
++    const voiceActivity = response.voiceActivity;
++    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
++    if (voiceActivityType === "ACTIVITY_START") {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStarted();
++    } else if (voiceActivityType === "ACTIVITY_END") {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStopped();
++    }
+     const shouldStartNewGeneration = !this.currentGeneration || this.currentGeneration._done || !!this.pendingGenerationFut;
+     if (shouldStartNewGeneration) {
+       if ((_d = response.serverContent) == null ? void 0 : _d.interrupted) {
++        this.earlyCompletionPending = false;
+         if (!this.pendingGenerationFut) {
+           this.handleInputSpeechStarted();
+         }
+@@ -1340,7 +1365,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+       this.pendingGenerationFut.resolve(generationEvent);
+       this.pendingGenerationFut = void 0;
+     } else {
+-      this.handleInputSpeechStarted();
++      if (!this.serverVoiceActivity) {
++        this.handleInputSpeechStarted();
++      }
+     }
+     this.emit("generation_created", generationEvent);
+   }
+@@ -1373,6 +1400,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+         if (part.inlineData) {
+           if (!gen._firstTokenTimestamp) {
+             gen._firstTokenTimestamp = Date.now();
++            if (!this.serverVoiceActivity) {
++              this.handleInputSpeechStopped();
++            }
+           }
+           try {
+             if (!part.inlineData.data) {
+@@ -1429,7 +1459,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+         this.markCurrentGenerationDone();
+       }
+     }
+-    if (this.earlyCompletionPending && (serverContent.turnComplete || serverContent.generationComplete)) {
++    if (this.earlyCompletionPending && (serverContent.turnComplete || serverContent.generationComplete || serverContent.interrupted)) {
+       this.earlyCompletionPending = false;
+     }
+   }
+@@ -1640,7 +1670,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+       return true;
+     }
+     const serverContent = response.serverContent;
+-    return !!serverContent && (serverContent.modelTurn || serverContent.outputTranscription != null || serverContent.inputTranscription != null || serverContent.generationComplete != null || serverContent.turnComplete != null);
++    return !!serverContent && (serverContent.modelTurn || serverContent.outputTranscription != null || serverContent.inputTranscription != null);
+   }
+ }
+ // Annotate the CommonJS export names for ESM import in node:
+diff --git a/dist/realtime/realtime_api.d.cts b/dist/realtime/realtime_api.d.cts
+index a0ddacc482ce066f519741b2e72de5ce3f62ce11..3a3649a5e75ef316fc506ee84e5884dc12c069f6 100644
+--- a/dist/realtime/realtime_api.d.cts
++++ b/dist/realtime/realtime_api.d.cts
+@@ -217,7 +217,9 @@ export declare class RealtimeModel extends llm.RealtimeModel {
+     /**
+      * Create a new realtime session
+      */
++    activeRealtimeSession?: RealtimeSession;
+     session(options?: llm.RealtimeSessionOptions): RealtimeSession;
++    sendRealtimeText(text: string): boolean;
+     /**
+      * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
+      * its connection loop ends.
+diff --git a/dist/realtime/realtime_api.d.ts b/dist/realtime/realtime_api.d.ts
+index a0ddacc482ce066f519741b2e72de5ce3f62ce11..3a3649a5e75ef316fc506ee84e5884dc12c069f6 100644
+--- a/dist/realtime/realtime_api.d.ts
++++ b/dist/realtime/realtime_api.d.ts
+@@ -217,7 +217,9 @@ export declare class RealtimeModel extends llm.RealtimeModel {
+     /**
+      * Create a new realtime session
+      */
++    activeRealtimeSession?: RealtimeSession;
+     session(options?: llm.RealtimeSessionOptions): RealtimeSession;
++    sendRealtimeText(text: string): boolean;
+     /**
+      * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
+      * its connection loop ends.
+diff --git a/dist/realtime/realtime_api.js b/dist/realtime/realtime_api.js
+index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b578a88ab 100644
+--- a/dist/realtime/realtime_api.js
++++ b/dist/realtime/realtime_api.js
+@@ -210,8 +210,17 @@ class RealtimeModel extends llm.RealtimeModel {
+   session(options) {
+     const session = new RealtimeSession(this, options);
+     this.#sessions.add(session);
++    this.activeRealtimeSession = session;
+     return session;
+   }
++  sendRealtimeText(text) {
++    const session = this.activeRealtimeSession;
++    if (session === undefined) {
++      return false;
++    }
++    session.sendClientEvent({ type: "realtime_input", value: { text } });
++    return true;
++  }
+   /**
+    * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
+    * its connection loop ends.
+@@ -273,6 +282,7 @@ class RealtimeSession extends llm.RealtimeSession {
+   hasReceivedAudioInput = false;
+   pendingInterruptText = false;
+   earlyCompletionPending = false;
++  serverVoiceActivity = false;
+   pendingToolCallIds = /* @__PURE__ */ new Set();
+   // A blocking tool result went out and Gemini has not started its reply yet.
+   awaitingToolReply = false;
+@@ -781,6 +791,11 @@ class RealtimeSession extends llm.RealtimeSession {
+             },
+             onclose: (event) => {
+               if (event.code !== WS_CLOSE_NORMAL) {
++                const entityLost = event.code === 1008 && !!this.sessionResumptionHandle && (event.reason || "").includes("Requested entity was not found");
++                if (entityLost && !connected.stale && !this.#closed) {
++                  this.sessionResumptionHandle = void 0;
++                  this.resumptionChatCtx = void 0;
++                }
+                 const isTruncated = event.reason && event.reason.length >= 120;
+                 const truncationNote = isTruncated ? " (message may be truncated - check model name and API permissions)" : "";
+                 const errorMsg = event.reason || `WebSocket closed with code ${event.code}`;
+@@ -1051,9 +1066,19 @@ class RealtimeSession extends llm.RealtimeSession {
+     } finally {
+       unlock();
+     }
++    const voiceActivity = response.voiceActivity;
++    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
++    if (voiceActivityType === "ACTIVITY_START") {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStarted();
++    } else if (voiceActivityType === "ACTIVITY_END") {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStopped();
++    }
+     const shouldStartNewGeneration = !this.currentGeneration || this.currentGeneration._done || !!this.pendingGenerationFut;
+     if (shouldStartNewGeneration) {
+       if ((_d = response.serverContent) == null ? void 0 : _d.interrupted) {
++        this.earlyCompletionPending = false;
+         if (!this.pendingGenerationFut) {
+           this.handleInputSpeechStarted();
+         }
+@@ -1322,7 +1347,9 @@ class RealtimeSession extends llm.RealtimeSession {
+       this.pendingGenerationFut.resolve(generationEvent);
+       this.pendingGenerationFut = void 0;
+     } else {
+-      this.handleInputSpeechStarted();
++      if (!this.serverVoiceActivity) {
++        this.handleInputSpeechStarted();
++      }
+     }
+     this.emit("generation_created", generationEvent);
+   }
+@@ -1355,6 +1382,9 @@ class RealtimeSession extends llm.RealtimeSession {
+         if (part.inlineData) {
+           if (!gen._firstTokenTimestamp) {
+             gen._firstTokenTimestamp = Date.now();
++            if (!this.serverVoiceActivity) {
++              this.handleInputSpeechStopped();
++            }
+           }
+           try {
+             if (!part.inlineData.data) {
+@@ -1411,7 +1441,7 @@ class RealtimeSession extends llm.RealtimeSession {
+         this.markCurrentGenerationDone();
+       }
+     }
+-    if (this.earlyCompletionPending && (serverContent.turnComplete || serverContent.generationComplete)) {
++    if (this.earlyCompletionPending && (serverContent.turnComplete || serverContent.generationComplete || serverContent.interrupted)) {
+       this.earlyCompletionPending = false;
+     }
+   }
+@@ -1622,7 +1652,7 @@ class RealtimeSession extends llm.RealtimeSession {
+       return true;
+     }
+     const serverContent = response.serverContent;
+-    return !!serverContent && (serverContent.modelTurn || serverContent.outputTranscription != null || serverContent.inputTranscription != null || serverContent.generationComplete != null || serverContent.turnComplete != null);
++    return !!serverContent && (serverContent.modelTurn || serverContent.outputTranscription != null || serverContent.inputTranscription != null);
+   }
+ }
+ export {
+diff --git a/src/realtime/realtime_api.ts b/src/realtime/realtime_api.ts
+index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579bb2b2ebc 100644
+--- a/src/realtime/realtime_api.ts
++++ b/src/realtime/realtime_api.ts
+@@ -263,6 +263,7 @@ interface ToolCallStatus {
+  * Google Realtime Model for real-time voice conversations with Gemini models
+  */
+ export class RealtimeModel extends llm.RealtimeModel {
++  activeRealtimeSession?: RealtimeSession;
+   #logger = log();
+   /** @internal */
+   _options: RealtimeOptions;
+@@ -542,9 +543,19 @@ export class RealtimeModel extends llm.RealtimeModel {
+     // honored yet (canDisableTurnDetection is false).
+     const session = new RealtimeSession(this, options);
+     this.#sessions.add(session);
++    this.activeRealtimeSession = session;
+     return session;
+   }
+ 
++  sendRealtimeText(text: string): boolean {
++    const session = this.activeRealtimeSession;
++    if (session === undefined) {
++      return false;
++    }
++    session.sendClientEvent({ type: 'realtime_input', value: { text } });
++    return true;
++  }
++
+   /**
+    * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
+    * its connection loop ends.
+@@ -626,6 +637,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+   private hasReceivedAudioInput = false;
+   private pendingInterruptText = false;
+   private earlyCompletionPending = false;
++  private serverVoiceActivity = false;
+   private pendingToolCallIds = new Set<string>();
+   // A blocking tool result went out and Gemini has not started its reply yet.
+   private awaitingToolReply = false;
+@@ -1070,7 +1082,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+     // TODO(brian): implement push video frames
+   }
+ 
+-  private sendClientEvent(event: api_proto.ClientEvents) {
++  sendClientEvent(event: api_proto.ClientEvents) {
+     this.messageChannel.put(event);
+   }
+ 
+@@ -1285,6 +1297,14 @@ export class RealtimeSession extends llm.RealtimeSession {
+             onclose: (event: CloseEvent) => {
+               // Surface WebSocket close errors to the user instead of silently swallowing them
+               if (event.code !== WS_CLOSE_NORMAL) {
++                const entityLost =
++                  event.code === 1008 &&
++                  !!this.sessionResumptionHandle &&
++                  (event.reason || '').includes('Requested entity was not found');
++                if (entityLost && !connected.stale && !this.#closed) {
++                  this.sessionResumptionHandle = undefined;
++                  this.resumptionChatCtx = undefined;
++                }
+                 // Note: WebSocket close reasons are limited to 123 bytes by RFC 6455,
+                 // so Google's error messages may be truncated at the protocol level
+                 const isTruncated = event.reason && event.reason.length >= 120;
+@@ -1617,10 +1637,22 @@ export class RealtimeSession extends llm.RealtimeSession {
+       unlock();
+     }
+ 
++    const voiceActivity = (
++      response as { voiceActivity?: { type?: string; voiceActivityType?: string } }
++    ).voiceActivity;
++    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
++    if (voiceActivityType === 'ACTIVITY_START') {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStarted();
++    } else if (voiceActivityType === 'ACTIVITY_END') {
++      this.serverVoiceActivity = true;
++      this.handleInputSpeechStopped();
++    }
+     const shouldStartNewGeneration =
+       !this.currentGeneration || this.currentGeneration._done || !!this.pendingGenerationFut;
+     if (shouldStartNewGeneration) {
+       if (response.serverContent?.interrupted) {
++        this.earlyCompletionPending = false;
+         // Two cases when an interrupted event is sent without an active generation:
+         // 1) generation done but playout not finished (turnComplete -> interrupted)
+         // 2) generation not started (interrupted -> turnComplete)
+@@ -1970,7 +2002,9 @@ export class RealtimeSession extends llm.RealtimeSession {
+     } else {
+       // emit input_speech_started event before starting an agent initiated generation
+       // to interrupt the previous audio playout if any
+-      this.handleInputSpeechStarted();
++      if (!this.serverVoiceActivity) {
++        this.handleInputSpeechStarted();
++      }
+     }
+ 
+     this.emit('generation_created', generationEvent);
+@@ -2021,6 +2055,9 @@ export class RealtimeSession extends llm.RealtimeSession {
+         if (part.inlineData) {
+           if (!gen._firstTokenTimestamp) {
+             gen._firstTokenTimestamp = Date.now();
++            if (!this.serverVoiceActivity) {
++              this.handleInputSpeechStopped();
++            }
+           }
+ 
+           try {
+@@ -2097,7 +2134,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+     // We keep discarding until that signal to avoid old stream spillover after interrupts.
+     if (
+       this.earlyCompletionPending &&
+-      (serverContent.turnComplete || serverContent.generationComplete)
++      (serverContent.turnComplete || serverContent.generationComplete || serverContent.interrupted)
+     ) {
+       this.earlyCompletionPending = false;
+     }
+@@ -2366,9 +2403,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+       !!serverContent &&
+       (serverContent.modelTurn ||
+         serverContent.outputTranscription != null ||
+-        serverContent.inputTranscription != null ||
+-        serverContent.generationComplete != null ||
+-        serverContent.turnComplete != null)
++        serverContent.inputTranscription != null)
+     );
+   }
+ }
