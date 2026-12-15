@@ -1,5 +1,8 @@
+diff --git a/node_modules/@livekit/agents-plugin-google/.bun-tag-3351e60955b51d6b b/.bun-tag-3351e60955b51d6b
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/realtime/realtime_api.cjs b/dist/realtime/realtime_api.cjs
-index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304a92cf911 100644
+index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..daf50ae2ceb5ce5e613d90ffe30f180563a7be10 100644
 --- a/dist/realtime/realtime_api.cjs
 +++ b/dist/realtime/realtime_api.cjs
 @@ -228,8 +228,17 @@ class RealtimeModel extends import_agents.llm.RealtimeModel {
@@ -20,15 +23,39 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
    /**
     * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
     * its connection loop ends.
-@@ -291,6 +300,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -291,6 +300,8 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
    hasReceivedAudioInput = false;
    pendingInterruptText = false;
    earlyCompletionPending = false;
 +  serverVoiceActivity = false;
++  serverUserSpeaking = false;
    pendingToolCallIds = /* @__PURE__ */ new Set();
    // A blocking tool result went out and Gemini has not started its reply yet.
    awaitingToolReply = false;
-@@ -799,6 +809,11 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -365,6 +376,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+     }
+     this.earlyCompletionPending = false;
+     this.pendingInterruptText = false;
++    this.serverUserSpeaking = false;
+     this.pendingToolCallIds.clear();
+     this.awaitingToolReply = false;
+     this.syntheticCallIds.clear();
+@@ -728,6 +740,14 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+       if (this.generationHasOutput(this.currentGeneration)) {
+         this.earlyCompletionPending = true;
+         this.markCurrentGenerationDone();
++      } else {
++        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // and they kept talking. Left open, the generation would swallow the reply to the rest
++        // of their phrase, since nobody reads an interrupted generation.
++        this.markCurrentGenerationDone();
++        if (this.serverUserSpeaking) {
++          this.handleInputSpeechStarted();
++        }
+       }
+     }
+     this.startUserActivity();
+@@ -799,6 +819,11 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
              },
              onclose: (event) => {
                if (event.code !== WS_CLOSE_NORMAL) {
@@ -40,7 +67,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
                  const isTruncated = event.reason && event.reason.length >= 120;
                  const truncationNote = isTruncated ? " (message may be truncated - check model name and API permissions)" : "";
                  const errorMsg = event.reason || `WebSocket closed with code ${event.code}`;
-@@ -1069,9 +1084,19 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -1069,9 +1094,21 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
      } finally {
        unlock();
      }
@@ -48,9 +75,11 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
 +    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
 +    if (voiceActivityType === "ACTIVITY_START") {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = true;
 +      this.handleInputSpeechStarted();
 +    } else if (voiceActivityType === "ACTIVITY_END") {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = false;
 +      this.handleInputSpeechStopped();
 +    }
      const shouldStartNewGeneration = !this.currentGeneration || this.currentGeneration._done || !!this.pendingGenerationFut;
@@ -60,7 +89,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
          if (!this.pendingGenerationFut) {
            this.handleInputSpeechStarted();
          }
-@@ -1340,7 +1365,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -1340,7 +1377,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
        this.pendingGenerationFut.resolve(generationEvent);
        this.pendingGenerationFut = void 0;
      } else {
@@ -71,7 +100,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
      }
      this.emit("generation_created", generationEvent);
    }
-@@ -1373,6 +1400,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -1373,6 +1412,9 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
          if (part.inlineData) {
            if (!gen._firstTokenTimestamp) {
              gen._firstTokenTimestamp = Date.now();
@@ -81,7 +110,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
            }
            try {
              if (!part.inlineData.data) {
-@@ -1429,7 +1459,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -1429,7 +1471,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
          this.markCurrentGenerationDone();
        }
      }
@@ -90,7 +119,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..4634a9f93c57991d2e35be65fde45304
        this.earlyCompletionPending = false;
      }
    }
-@@ -1640,7 +1670,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
+@@ -1640,7 +1682,7 @@ class RealtimeSession extends import_agents.llm.RealtimeSession {
        return true;
      }
      const serverContent = response.serverContent;
@@ -128,7 +157,7 @@ index a0ddacc482ce066f519741b2e72de5ce3f62ce11..3a3649a5e75ef316fc506ee84e5884dc
       * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
       * its connection loop ends.
 diff --git a/dist/realtime/realtime_api.js b/dist/realtime/realtime_api.js
-index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b578a88ab 100644
+index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..401a0aaba9ba75aa365581136cb5598de578bae2 100644
 --- a/dist/realtime/realtime_api.js
 +++ b/dist/realtime/realtime_api.js
 @@ -210,8 +210,17 @@ class RealtimeModel extends llm.RealtimeModel {
@@ -149,15 +178,39 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
    /**
     * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
     * its connection loop ends.
-@@ -273,6 +282,7 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -273,6 +282,8 @@ class RealtimeSession extends llm.RealtimeSession {
    hasReceivedAudioInput = false;
    pendingInterruptText = false;
    earlyCompletionPending = false;
 +  serverVoiceActivity = false;
++  serverUserSpeaking = false;
    pendingToolCallIds = /* @__PURE__ */ new Set();
    // A blocking tool result went out and Gemini has not started its reply yet.
    awaitingToolReply = false;
-@@ -781,6 +791,11 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -347,6 +358,7 @@ class RealtimeSession extends llm.RealtimeSession {
+     }
+     this.earlyCompletionPending = false;
+     this.pendingInterruptText = false;
++    this.serverUserSpeaking = false;
+     this.pendingToolCallIds.clear();
+     this.awaitingToolReply = false;
+     this.syntheticCallIds.clear();
+@@ -710,6 +722,14 @@ class RealtimeSession extends llm.RealtimeSession {
+       if (this.generationHasOutput(this.currentGeneration)) {
+         this.earlyCompletionPending = true;
+         this.markCurrentGenerationDone();
++      } else {
++        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // and they kept talking. Left open, the generation would swallow the reply to the rest
++        // of their phrase, since nobody reads an interrupted generation.
++        this.markCurrentGenerationDone();
++        if (this.serverUserSpeaking) {
++          this.handleInputSpeechStarted();
++        }
+       }
+     }
+     this.startUserActivity();
+@@ -781,6 +801,11 @@ class RealtimeSession extends llm.RealtimeSession {
              },
              onclose: (event) => {
                if (event.code !== WS_CLOSE_NORMAL) {
@@ -169,7 +222,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
                  const isTruncated = event.reason && event.reason.length >= 120;
                  const truncationNote = isTruncated ? " (message may be truncated - check model name and API permissions)" : "";
                  const errorMsg = event.reason || `WebSocket closed with code ${event.code}`;
-@@ -1051,9 +1066,19 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -1051,9 +1076,21 @@ class RealtimeSession extends llm.RealtimeSession {
      } finally {
        unlock();
      }
@@ -177,9 +230,11 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
 +    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
 +    if (voiceActivityType === "ACTIVITY_START") {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = true;
 +      this.handleInputSpeechStarted();
 +    } else if (voiceActivityType === "ACTIVITY_END") {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = false;
 +      this.handleInputSpeechStopped();
 +    }
      const shouldStartNewGeneration = !this.currentGeneration || this.currentGeneration._done || !!this.pendingGenerationFut;
@@ -189,7 +244,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
          if (!this.pendingGenerationFut) {
            this.handleInputSpeechStarted();
          }
-@@ -1322,7 +1347,9 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -1322,7 +1359,9 @@ class RealtimeSession extends llm.RealtimeSession {
        this.pendingGenerationFut.resolve(generationEvent);
        this.pendingGenerationFut = void 0;
      } else {
@@ -200,7 +255,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
      }
      this.emit("generation_created", generationEvent);
    }
-@@ -1355,6 +1382,9 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -1355,6 +1394,9 @@ class RealtimeSession extends llm.RealtimeSession {
          if (part.inlineData) {
            if (!gen._firstTokenTimestamp) {
              gen._firstTokenTimestamp = Date.now();
@@ -210,7 +265,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
            }
            try {
              if (!part.inlineData.data) {
-@@ -1411,7 +1441,7 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -1411,7 +1453,7 @@ class RealtimeSession extends llm.RealtimeSession {
          this.markCurrentGenerationDone();
        }
      }
@@ -219,7 +274,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
        this.earlyCompletionPending = false;
      }
    }
-@@ -1622,7 +1652,7 @@ class RealtimeSession extends llm.RealtimeSession {
+@@ -1622,7 +1664,7 @@ class RealtimeSession extends llm.RealtimeSession {
        return true;
      }
      const serverContent = response.serverContent;
@@ -229,7 +284,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..17a52d16e6fe5341059b1bd3370f505b
  }
  export {
 diff --git a/src/realtime/realtime_api.ts b/src/realtime/realtime_api.ts
-index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579bb2b2ebc 100644
+index 3de6659387991ca4c03ee55f351937092e8b6e16..c71b4a4759f94e44e076ff36976c12f585d23da3 100644
 --- a/src/realtime/realtime_api.ts
 +++ b/src/realtime/realtime_api.ts
 @@ -263,6 +263,7 @@ interface ToolCallStatus {
@@ -260,15 +315,24 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
    /**
     * Stop forwarding `updateOptions()` to a session. A session calls this when it closes or when
     * its connection loop ends.
-@@ -626,6 +637,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -626,6 +637,8 @@ export class RealtimeSession extends llm.RealtimeSession {
    private hasReceivedAudioInput = false;
    private pendingInterruptText = false;
    private earlyCompletionPending = false;
 +  private serverVoiceActivity = false;
++  private serverUserSpeaking = false;
    private pendingToolCallIds = new Set<string>();
    // A blocking tool result went out and Gemini has not started its reply yet.
    private awaitingToolReply = false;
-@@ -1070,7 +1082,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -726,6 +739,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+     }
+     this.earlyCompletionPending = false;
+     this.pendingInterruptText = false;
++    this.serverUserSpeaking = false;
+ 
+     this.pendingToolCallIds.clear();
+     this.awaitingToolReply = false;
+@@ -1070,7 +1084,7 @@ export class RealtimeSession extends llm.RealtimeSession {
      // TODO(brian): implement push video frames
    }
  
@@ -277,7 +341,22 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
      this.messageChannel.put(event);
    }
  
-@@ -1285,6 +1297,14 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -1193,6 +1207,14 @@ export class RealtimeSession extends llm.RealtimeSession {
+       if (this.generationHasOutput(this.currentGeneration)) {
+         this.earlyCompletionPending = true;
+         this.markCurrentGenerationDone();
++      } else {
++        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // and they kept talking. Left open, the generation would swallow the reply to the rest
++        // of their phrase, since nobody reads an interrupted generation.
++        this.markCurrentGenerationDone();
++        if (this.serverUserSpeaking) {
++          this.handleInputSpeechStarted();
++        }
+       }
+     }
+     this.startUserActivity();
+@@ -1285,6 +1307,14 @@ export class RealtimeSession extends llm.RealtimeSession {
              onclose: (event: CloseEvent) => {
                // Surface WebSocket close errors to the user instead of silently swallowing them
                if (event.code !== WS_CLOSE_NORMAL) {
@@ -292,7 +371,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
                  // Note: WebSocket close reasons are limited to 123 bytes by RFC 6455,
                  // so Google's error messages may be truncated at the protocol level
                  const isTruncated = event.reason && event.reason.length >= 120;
-@@ -1617,10 +1637,22 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -1617,10 +1647,24 @@ export class RealtimeSession extends llm.RealtimeSession {
        unlock();
      }
  
@@ -302,9 +381,11 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
 +    const voiceActivityType = voiceActivity?.voiceActivityType ?? voiceActivity?.type;
 +    if (voiceActivityType === 'ACTIVITY_START') {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = true;
 +      this.handleInputSpeechStarted();
 +    } else if (voiceActivityType === 'ACTIVITY_END') {
 +      this.serverVoiceActivity = true;
++      this.serverUserSpeaking = false;
 +      this.handleInputSpeechStopped();
 +    }
      const shouldStartNewGeneration =
@@ -315,7 +396,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
          // Two cases when an interrupted event is sent without an active generation:
          // 1) generation done but playout not finished (turnComplete -> interrupted)
          // 2) generation not started (interrupted -> turnComplete)
-@@ -1970,7 +2002,9 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -1970,7 +2014,9 @@ export class RealtimeSession extends llm.RealtimeSession {
      } else {
        // emit input_speech_started event before starting an agent initiated generation
        // to interrupt the previous audio playout if any
@@ -326,7 +407,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
      }
  
      this.emit('generation_created', generationEvent);
-@@ -2021,6 +2055,9 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -2021,6 +2067,9 @@ export class RealtimeSession extends llm.RealtimeSession {
          if (part.inlineData) {
            if (!gen._firstTokenTimestamp) {
              gen._firstTokenTimestamp = Date.now();
@@ -336,7 +417,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
            }
  
            try {
-@@ -2097,7 +2134,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -2097,7 +2146,7 @@ export class RealtimeSession extends llm.RealtimeSession {
      // We keep discarding until that signal to avoid old stream spillover after interrupts.
      if (
        this.earlyCompletionPending &&
@@ -345,7 +426,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..a0a9a9ab2860dd89d773b5abd8678579
      ) {
        this.earlyCompletionPending = false;
      }
-@@ -2366,9 +2403,7 @@ export class RealtimeSession extends llm.RealtimeSession {
+@@ -2366,9 +2415,7 @@ export class RealtimeSession extends llm.RealtimeSession {
        !!serverContent &&
        (serverContent.modelTurn ||
          serverContent.outputTranscription != null ||

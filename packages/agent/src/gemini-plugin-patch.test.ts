@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { llm } from '@livekit/agents'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,6 +74,84 @@ describe('patched @livekit/agents-plugin-google', () => {
         expect(source).toMatch(
             /gen\._firstTokenTimestamp = Date\.now\(\);\n\s*if \(!this\.serverVoiceActivity\) \{\n\s*this\.handleInputSpeechStopped\(\);/,
         )
+    })
+
+    // The server ends the manager's turn on a short pause, opens a reply, and the manager keeps
+    // talking before any of it is heard. The interrupted generation has no reader any more, so
+    // the reply to the whole phrase has to open a new one.
+    describe('a reply interrupted before its first audio', () => {
+        interface FakeSession {
+            currentGeneration?: { _done: boolean; responseId: string }
+            interrupt(): Promise<void>
+            startNewGeneration(): void
+            isNewGeneration(response: unknown): boolean
+            handleServerContent(content: unknown): void
+            on(event: string, listener: (payload: { responseId?: string }) => void): void
+        }
+
+        // The package exports the model only; the session class is taken from the same file.
+        async function fakeSession(serverUserSpeaking: boolean): Promise<FakeSession> {
+            const entry = fileURLToPath(import.meta.resolve('@livekit/agents-plugin-google'))
+            const realtime = (await import(join(dirname(entry), 'realtime', 'realtime_api.js'))) as {
+                RealtimeSession: { prototype: object }
+            }
+            const session = Object.create(realtime.RealtimeSession.prototype) as FakeSession
+            Object.assign(session, {
+                options: { realtimeInputConfig: {}, outputAudioTranscription: {} },
+                _realtimeModel: { capabilities: { audioOutput: true } },
+                _chatCtx: llm.ChatContext.empty(),
+                serverVoiceActivity: true,
+                serverUserSpeaking,
+                earlyCompletionPending: false,
+                pendingInterruptText: false,
+                pendingToolCallIds: new Set<string>(),
+            })
+            return session
+        }
+
+        // The dispatch of onReceiveMessage for one server message.
+        function receive(session: FakeSession, serverContent: unknown): void {
+            const generation = session.currentGeneration
+            if ((generation === undefined || generation._done) && session.isNewGeneration({ serverContent })) {
+                session.startNewGeneration()
+            }
+            session.handleServerContent(serverContent)
+        }
+
+        test('is closed, and the reply to the rest of the phrase opens a new generation', async () => {
+            const session = await fakeSession(true)
+            const created: string[] = []
+            let speechStarted = 0
+            session.on('generation_created', (event) => created.push(event.responseId ?? ''))
+            session.on('input_speech_started', () => speechStarted++)
+
+            receive(session, { inputTranscription: { text: 'А,' } })
+            const interrupted = session.currentGeneration
+            await session.interrupt()
+
+            expect(interrupted?._done).toBe(true)
+            // Closing a generation reports the manager as quiet; they are still talking.
+            expect(speechStarted).toBe(1)
+
+            const audio = Buffer.from(new Int16Array(240).buffer).toString('base64')
+            receive(session, { modelTurn: { parts: [{ inlineData: { data: audio } }] } })
+
+            expect(created).toHaveLength(2)
+            expect(session.currentGeneration?.responseId).toBe(created[1]!)
+            expect(session.currentGeneration?._done).toBe(false)
+        })
+
+        test('does not report the manager as speaking when the interruption is not theirs', async () => {
+            const session = await fakeSession(false)
+            let speechStarted = 0
+            session.on('input_speech_started', () => speechStarted++)
+
+            receive(session, { inputTranscription: { text: 'А,' } })
+            await session.interrupt()
+
+            expect(session.currentGeneration?._done).toBe(true)
+            expect(speechStarted).toBe(0)
+        })
     })
 
     test('completion signals never open a new empty generation', () => {

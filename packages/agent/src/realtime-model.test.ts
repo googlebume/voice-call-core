@@ -153,6 +153,20 @@ describe('createRealtimeModel', () => {
         expect(options['thinkingConfig']).toEqual({ thinkingLevel: 'MINIMAL' })
     })
 
+    test('a session that follows the spoken language leaves the 3.8 recognizer free', () => {
+        initializeLogger({ pretty: false, level: 'silent' })
+        process.env['GEMINI_API_KEY'] = 'test-gemini-key'
+        const handle = createRealtimeModel({
+            ...baseConfig,
+            provider: 'gemini',
+            realtimeModel: 'gemini-3.8-live',
+            followSpokenLanguage: true,
+        }, baseWorker)
+        const options = (handle.llm as { _options?: Record<string, unknown> })._options ?? {}
+
+        expect(options['inputAudioTranscription']).toEqual({})
+    })
+
     test('omits thinking and language for gemini-3.8-live and blocks on tools', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['GEMINI_API_KEY'] = 'test-gemini-key'
@@ -165,6 +179,8 @@ describe('createRealtimeModel', () => {
 
         expect(options['thinkingConfig']).toBeUndefined()
         expect(options['language']).toBeUndefined()
+        // The recognizer still gets the session language, or it guesses one per phrase.
+        expect(options['inputAudioTranscription']).toEqual({ languageCodes: ['uk-UA'] })
         expect(options['toolBehavior']).toBe('BLOCKING')
         expect(handle.pinsInputLanguage).toBe(false)
         // Silence prompts and the greeting rely on generateReply.

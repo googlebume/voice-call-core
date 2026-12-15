@@ -31,6 +31,7 @@ describe('geminiLiveCapabilities', () => {
             expect(caps.family).toBe(c.family)
             expect(caps.thinkingConfig).toEqual(c.thinking)
             expect(caps.acceptsLanguageCode).toBe(c.language)
+            expect(caps.acceptsTranscriptionLanguage).toBe(c.family === 'gemini-3.8-live')
             expect(caps.toolBehavior).toBe(c.behavior)
         })
     }

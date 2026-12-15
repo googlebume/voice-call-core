@@ -230,7 +230,13 @@ export function createRealtimeModel(
             // part of the initial Live configuration.
             instructions: cfg.systemPrompt,
             ...(pinsInputLanguage ? { language: geminiLanguage(cfg.locale) } : {}),
-            inputAudioTranscription: {},
+            // gemini-3.8-live takes no language code for the session, but its recognizer takes
+            // a hint of its own; without it short replies are transcribed in a guessed language.
+            // A session that follows the spoken language leaves the recognizer free.
+            inputAudioTranscription:
+                capabilities.acceptsTranscriptionLanguage && !cfg.followSpokenLanguage
+                    ? { languageCodes: [geminiLanguage(cfg.locale)] }
+                    : {},
             outputAudioTranscription: {},
             ...(capabilities.thinkingConfig === undefined
                 ? {}

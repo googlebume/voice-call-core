@@ -8,6 +8,10 @@ export interface GeminiLiveCapabilities {
     family: 'gemini-3.8-live-extended-thinking' | 'gemini-3.8-live' | 'gemini-3.1-live' | 'gemini-3-live' | 'gemini-2.5-native-audio'
     thinkingConfig: ThinkingConfig | undefined
     acceptsLanguageCode: boolean
+    // Whether the input transcription takes a language hint of its own (checked against the
+    // live API per family). Without one the recognizer guesses the language of every short
+    // phrase, and a Ukrainian "Так, є" comes back as Polish, Spanish or romanized text.
+    acceptsTranscriptionLanguage: boolean
     toolBehavior: Behavior | undefined
 }
 
@@ -28,6 +32,7 @@ export const GEMINI_RULES: readonly GeminiRule[] = [
             family: 'gemini-3.8-live-extended-thinking',
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             acceptsLanguageCode: false,
+            acceptsTranscriptionLanguage: false,
             toolBehavior: Behavior.NON_BLOCKING,
         },
     },
@@ -37,6 +42,7 @@ export const GEMINI_RULES: readonly GeminiRule[] = [
             family: 'gemini-3.8-live',
             thinkingConfig: undefined,
             acceptsLanguageCode: false,
+            acceptsTranscriptionLanguage: true,
             toolBehavior: Behavior.BLOCKING,
         },
     },
@@ -46,6 +52,7 @@ export const GEMINI_RULES: readonly GeminiRule[] = [
             family: 'gemini-3.1-live',
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             acceptsLanguageCode: true,
+            acceptsTranscriptionLanguage: false,
             toolBehavior: undefined,
         },
     },
@@ -55,6 +62,7 @@ export const GEMINI_RULES: readonly GeminiRule[] = [
             family: 'gemini-3-live',
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             acceptsLanguageCode: false,
+            acceptsTranscriptionLanguage: false,
             toolBehavior: undefined,
         },
     },
@@ -64,6 +72,7 @@ const GEMINI_DEFAULT: GeminiLiveCapabilities = {
     family: 'gemini-2.5-native-audio',
     thinkingConfig: { thinkingBudget: 0 },
     acceptsLanguageCode: true,
+    acceptsTranscriptionLanguage: false,
     toolBehavior: undefined,
 }
 
