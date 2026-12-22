@@ -1,10 +1,12 @@
 import { voice, type JobContext } from '@livekit/agents'
 import { RoomEvent, TrackKind, type LocalTrack } from '@livekit/rtc-node'
 import { VOICE_TOPIC_BROWSER_READY } from './contracts.js'
+import { AGENT_LOCALE_DEFAULT } from './locale.js'
+import { resolvePrompt, type PromptContext } from './prompts.js'
 import { log } from './logger.js'
 import { isCalleeParticipant } from './phone.js'
 import type { ParticipantLike } from './presence.js'
-import type { RealtimeProvider } from './realtime-model.js'
+import type { RealtimeProvider } from './providers.js'
 import {
     GEMINI_OPENING_INSTRUCTION,
     GPT_LIVE_OPENING_INSTRUCTION,
@@ -20,10 +22,10 @@ import {
 import type { PromptedSpeech } from './speech-prompt.js'
 
 /**
- * The agent is dispatched by the manager's own join, so it usually finds them already in
+ * The agent is dispatched by the user's own join, so it usually finds them already in
  * the room - but not always. A reconnecting browser, a slow subscribe or a re-issued token
  * all leave a window where the greeting would be published into a room nobody is listening
- * to, and the call then looks like a silent client waiting for the manager to speak first.
+ * to, and the call then looks like a silent agent waiting for the user to speak first.
  */
 
 export type GreetingOutcome = 'greeted' | 'timeout' | 'error'
@@ -31,9 +33,9 @@ export type GreetingOutcome = 'greeted' | 'timeout' | 'error'
 /** What the listener wait resolves to once the browser is confirmed to receive the agent audio. */
 export const AGENT_AUDIO_SUBSCRIBED = 'agent_audio_subscribed'
 
-export interface GreetOnManagerJoinDeps {
-    /** Resolves once the manager's participant is in the room. */
-    waitForManager: () => Promise<unknown>
+export interface GreetOnUserJoinDeps {
+    /** Resolves once the user's participant is in the room. */
+    waitForUser: () => Promise<unknown>
     greet: () => void
     timeoutMs: number
     /** Give the browser time to subscribe to the newly published audio track. */
@@ -57,17 +59,17 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Greets as soon as the manager is present. Waiting is best effort only: if the wait fails
- * or runs out, the greeting still goes out, because a late greeting beats a mute client.
+ * Greets as soon as the user is present. Waiting is best effort only: if the wait fails
+ * or runs out, the greeting still goes out, because a late greeting beats a mute agent.
  */
-export async function greetOnManagerJoin(deps: GreetOnManagerJoinDeps): Promise<GreetingOutcome> {
+export async function greetOnUserJoin(deps: GreetOnUserJoinDeps): Promise<GreetingOutcome> {
     const sleep = deps.sleep ?? defaultSleep
     let outcome: GreetingOutcome
     let subscribed = false
 
     try {
         const arrived = await Promise.race([
-            deps.waitForManager(),
+            deps.waitForUser(),
             sleep(deps.timeoutMs).then(() => TIMED_OUT),
         ])
         outcome = arrived === TIMED_OUT ? 'timeout' : 'greeted'
@@ -93,7 +95,7 @@ export interface BrowserAudioWaitOptions {
     /**
      * LiveKit holds every agent audio frame until the browser has subscribed to the agent's
      * track, while the reply text goes out at once. A reply requested before that subscription
-     * shows up in the transcript but is not heard yet, and a manager who says "Алло?" into the
+     * shows up in the transcript but is not heard yet, and a user who says "Алло?" into the
      * silence cancels it as unplayed. So the first line also waits for the subscription.
      */
     isSubscribed?: () => boolean
@@ -192,23 +194,30 @@ interface AgentFirstGreetingOptions {
     sessionId: string
     provider: RealtimeProvider
     promptSpeech: (instruction: string | undefined) => PromptedSpeech
-    /** A full-duplex model is directed rather than asked, so it can hear a manager who is
+    /** A full-duplex model is directed rather than asked, so it can hear a user who is
      * already talking and answer them instead of greeting over them. */
     directSpeech: ((instruction: string) => PromptedSpeech) | null
     waitForListener: () => Promise<unknown>
-    hasManagerSpoken: () => boolean
+    hasUserSpoken: () => boolean
+    promptContext?: PromptContext
     settleMs?: number
     retryDelayMs?: number
 }
 
+const DEFAULT_CONTEXT: PromptContext = { profile: 'assistant', locale: AGENT_LOCALE_DEFAULT }
+
 /** How the opening line is requested: a full-duplex model is directed, every other model asked. */
 export function promptOpening(
-    options: Pick<AgentFirstGreetingOptions, 'provider' | 'promptSpeech' | 'directSpeech'>,
+    options: Pick<AgentFirstGreetingOptions, 'provider' | 'promptSpeech' | 'directSpeech' | 'promptContext'>,
 ): PromptedSpeech {
     if (options.directSpeech !== null) {
-        return options.directSpeech(GPT_LIVE_OPENING_INSTRUCTION)
+        return options.directSpeech(
+            resolvePrompt('liveOpening', GPT_LIVE_OPENING_INSTRUCTION, options.promptContext ?? DEFAULT_CONTEXT),
+        )
     }
-    return options.promptSpeech(options.provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : undefined)
+    const builtIn = options.provider === 'gemini' ? GEMINI_OPENING_INSTRUCTION : ''
+    const opening = resolvePrompt('browserOpening', builtIn, options.promptContext ?? DEFAULT_CONTEXT)
+    return options.promptSpeech(opening === '' ? undefined : opening)
 }
 
 export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): void {
@@ -246,7 +255,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
     })
     // A generation the model started on its own (GPT-Live opens one when its first audio arrives,
     // Gemini when it acts on the text prompt) is already on its way to the speaker: asking again
-    // then would only make the client greet twice.
+    // then would only make the agent greet twice.
     let replyStarted = false
     options.session.on(voice.AgentSessionEventTypes.SpeechCreated, (event) => {
         if (!event.userInitiated) {
@@ -257,8 +266,8 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
         options.retryDelayMs ??
         (options.directSpeech === null ? GREETING_RETRY_DELAY_MS : GPT_LIVE_GREETING_RETRY_DELAY_MS)
     const greetWithRetry = (attempt: number): void => {
-        if (options.hasManagerSpoken()) {
-            log.info('agent-first greeting skipped because the manager spoke first', {
+        if (options.hasUserSpoken()) {
+            log.info('agent-first greeting skipped because the other person spoke first', {
                 session_id: options.sessionId,
             })
             return
@@ -277,8 +286,8 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
                 })
                 return
             }
-            if (options.hasManagerSpoken()) {
-                log.info('agent-first greeting retry skipped because the manager spoke', {
+            if (options.hasUserSpoken()) {
+                log.info('agent-first greeting retry skipped because the other person spoke', {
                     session_id: options.sessionId,
                     attempt,
                 })
@@ -295,8 +304,8 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             greetWithRetry(attempt + 1)
         }, retryDelayMs)
     }
-    void greetOnManagerJoin({
-        waitForManager: options.waitForListener,
+    void greetOnUserJoin({
+        waitForUser: options.waitForListener,
         greet: () => {
             greetWithRetry(1)
         },
@@ -307,7 +316,7 @@ export function startAgentFirstGreeting(options: AgentFirstGreetingOptions): voi
             if (outcome === 'greeted') {
                 return
             }
-            log.warn('greeting without a confirmed manager', {
+            log.warn('greeting without a confirmed user', {
                 session_id: options.sessionId,
                 outcome,
             })
@@ -322,8 +331,8 @@ interface ResumeGreetingOptions {
 }
 
 export function startResumeGreeting(options: ResumeGreetingOptions): void {
-    void greetOnManagerJoin({
-        waitForManager: options.waitForListener,
+    void greetOnUserJoin({
+        waitForUser: options.waitForListener,
         greet: options.greet,
         timeoutMs: GREETING_WAIT_TIMEOUT_MS,
         settleMs: GREETING_MEDIA_SETTLE_MS,
@@ -332,7 +341,7 @@ export function startResumeGreeting(options: ResumeGreetingOptions): void {
             if (outcome === 'greeted') {
                 return
             }
-            log.warn('resume reaction without a confirmed manager', {
+            log.warn('resume reaction without a confirmed user', {
                 session_id: options.sessionId,
                 outcome,
             })

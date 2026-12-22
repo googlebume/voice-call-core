@@ -1,5 +1,9 @@
+import type { SessionBackend } from './session-config.js'
+
 export interface WorkerConfig {
-    voiceOrchUrl: string
+    /** Replaces the HTTP API of the voice core server; `coreUrl` and `internalToken` are unused then. */
+    backend?: SessionBackend
+    coreUrl: string
     internalToken: string
     realtimeModelFallback: string
     transcribeModelFallback: string
@@ -18,8 +22,8 @@ export interface WorkerConfig {
     maxConcurrentJobs: number | null
     requestTimeoutMs: number
     kbLookupTimeoutMs: number
-    managerSilenceMs: number
-    managerSilenceMaxPrompts: number
+    userSilenceMs: number
+    userSilenceMaxPrompts: number
 }
 
 function readRequired(name: string, missing: string[]): string {
@@ -62,17 +66,23 @@ function readSensitivity(name: string, fallback: 'high' | 'low'): 'high' | 'low'
     return raw === 'high' || raw === 'low' ? raw : fallback
 }
 
-export function loadConfig(): WorkerConfig {
+export interface LoadConfigOptions {
+    backend?: SessionBackend
+}
+
+export function loadConfig(options: LoadConfigOptions = {}): WorkerConfig {
     const missing: string[] = []
 
     readRequired('LIVEKIT_URL', missing)
     readRequired('LIVEKIT_API_KEY', missing)
     readRequired('LIVEKIT_API_SECRET', missing)
     readRequired('LIVEKIT_AGENT_NAME', missing)
-    readRequired('OPENAI_API_KEY', missing)
 
-    const voiceOrchUrl = readRequired('AGENT_WORKER_VOICE_ORCH_URL', missing)
-    const internalToken = readRequired('VOICE_AGENT_INTERNAL_TOKEN', missing)
+    // Provider keys are checked when a call of that provider starts, so a Gemini-only host does not
+    // need an OpenAI key.
+    const usesHttp = options.backend === undefined
+    const coreUrl = usesHttp ? readRequired('VOICE_CORE_URL', missing) : ''
+    const internalToken = usesHttp ? readRequired('VOICE_CORE_INTERNAL_TOKEN', missing) : ''
     const realtimeModelFallback = process.env['OPENAI_REALTIME_MODEL']?.trim() || 'gpt-realtime-2.1'
     const transcribeModelFallback =
         process.env['OPENAI_TRANSCRIBE_MODEL']?.trim() || 'gpt-4o-mini-transcribe'
@@ -95,19 +105,19 @@ export function loadConfig(): WorkerConfig {
     const maxConcurrentJobs = readMaxConcurrentJobs('AGENT_MAX_CONCURRENT_JOBS', missing)
     const requestTimeoutMs = readNumber('AGENT_WORKER_REQUEST_TIMEOUT_MS', 10_000, missing)
     const kbLookupTimeoutMs = readNumber('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS', 1200, missing)
-    const managerSilenceMs = readNumber('AGENT_WORKER_MANAGER_SILENCE_MS', 7000, missing)
-    const managerSilenceMaxPrompts = readNumber('AGENT_WORKER_MANAGER_SILENCE_MAX_PROMPTS', 2, missing)
+    const userSilenceMs = readNumber('AGENT_WORKER_USER_SILENCE_MS', 7000, missing)
+    const userSilenceMaxPrompts = readNumber('AGENT_WORKER_USER_SILENCE_MAX_PROMPTS', 2, missing)
 
-    if (voiceOrchUrl !== '') {
+    if (coreUrl !== '') {
         try {
-            new URL(voiceOrchUrl)
+            new URL(coreUrl)
         } catch {
-            missing.push('AGENT_WORKER_VOICE_ORCH_URL (invalid URL)')
+            missing.push('VOICE_CORE_URL (invalid URL)')
         }
     }
 
     if (internalToken !== '' && internalToken.length < 32) {
-        missing.push('VOICE_AGENT_INTERNAL_TOKEN (length < 32)')
+        missing.push('VOICE_CORE_INTERNAL_TOKEN (length < 32)')
     }
 
     if (temperature < 0 || temperature > 2) {
@@ -134,24 +144,25 @@ export function loadConfig(): WorkerConfig {
         missing.push('AGENT_WORKER_KB_LOOKUP_TIMEOUT_MS (must be in [400, 3000])')
     }
 
-    if (managerSilenceMs < 3000 || managerSilenceMs > 30000) {
-        missing.push('AGENT_WORKER_MANAGER_SILENCE_MS (must be in [3000, 30000])')
+    if (userSilenceMs < 3000 || userSilenceMs > 30000) {
+        missing.push('AGENT_WORKER_USER_SILENCE_MS (must be in [3000, 30000])')
     }
 
     if (
-        !Number.isInteger(managerSilenceMaxPrompts) ||
-        managerSilenceMaxPrompts < 0 ||
-        managerSilenceMaxPrompts > 5
+        !Number.isInteger(userSilenceMaxPrompts) ||
+        userSilenceMaxPrompts < 0 ||
+        userSilenceMaxPrompts > 5
     ) {
-        missing.push('AGENT_WORKER_MANAGER_SILENCE_MAX_PROMPTS (must be an integer in [0, 5])')
+        missing.push('AGENT_WORKER_USER_SILENCE_MAX_PROMPTS (must be an integer in [0, 5])')
     }
 
     if (missing.length > 0) {
-        throw new Error(`agent-worker config invalid: missing or invalid ${missing.join(', ')}`)
+        throw new Error(`voice agent config invalid: missing or invalid ${missing.join(', ')}`)
     }
 
     return {
-        voiceOrchUrl,
+        ...(options.backend === undefined ? {} : { backend: options.backend }),
+        coreUrl,
         internalToken,
         realtimeModelFallback,
         transcribeModelFallback,
@@ -170,7 +181,7 @@ export function loadConfig(): WorkerConfig {
         maxConcurrentJobs,
         requestTimeoutMs,
         kbLookupTimeoutMs,
-        managerSilenceMs,
-        managerSilenceMaxPrompts,
+        userSilenceMs,
+        userSilenceMaxPrompts,
     }
 }

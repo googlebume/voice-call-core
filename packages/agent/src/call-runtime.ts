@@ -39,18 +39,18 @@ export function startPacingChecks(options: PacingChecksOptions): ReturnType<type
     }, PACING_CHECK_INTERVAL_MS)
 }
 
-interface OrchestratorDeadlineProbeOptions {
+interface ServerDeadlineProbeOptions {
     config: WorkerConfig
     sessionId: string
     isPastEndBy: (elapsedSeconds: number) => boolean
     isHangupCommitted: () => boolean
     commitHangup: () => void
-    clearManagerEndTimer: () => void
+    clearUserEndTimer: () => void
     endAfterFarewell: () => void
 }
 
-export function createOrchestratorDeadlineProbe(
-    options: OrchestratorDeadlineProbeOptions,
+export function createServerDeadlineProbe(
+    options: ServerDeadlineProbeOptions,
 ): (elapsedSeconds: number) => void {
     let inFlight = false
     let lastProbeAtSeconds: number | null = null
@@ -72,8 +72,8 @@ export function createOrchestratorDeadlineProbe(
                     return
                 }
                 options.commitHangup()
-                options.clearManagerEndTimer()
-                log.warn('session was closed by the orchestrator deadline, ending the call', {
+                options.clearUserEndTimer()
+                log.warn('session was closed by the server deadline, ending the call', {
                     session_id: options.sessionId,
                     elapsed_seconds: Math.round(elapsedSeconds),
                 })
@@ -142,12 +142,12 @@ async function retryStartedInBackground(
     }
 }
 
-export function reportManagerReturned(config: WorkerConfig, sessionId: string): void {
+export function reportUserReturned(config: WorkerConfig, sessionId: string): void {
     void reportEvent(config, sessionId, {
-        event: 'manager_returned',
+        event: 'user_returned',
         occurred_at: new Date().toISOString(),
     }).catch((err: unknown) => {
-        log.warn('manager_returned report failed', {
+        log.warn('user_returned report failed', {
             session_id: sessionId,
             error: err instanceof Error ? err.message : String(err),
         })
@@ -155,7 +155,7 @@ export function reportManagerReturned(config: WorkerConfig, sessionId: string): 
 }
 
 /**
- * A course call that ran past its planned length is a timeout even after a proper goodbye:
+ * A planned call that ran past its planned length is a timeout even after a proper goodbye:
  * how the call ended and whether it fit the clock are separate facts.
  */
 export function resolveAgentEndReason(isOvertime: boolean): VoiceEndReason {

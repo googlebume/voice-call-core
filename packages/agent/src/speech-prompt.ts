@@ -12,7 +12,7 @@ export interface PromptedSpeech {
 }
 
 export function stageDirection(instruction: string): string {
-    return `(Stage direction from the call system, not words of the manager: ${instruction.trim()})`
+    return `(Stage direction from the call system, not words of the other person: ${instruction.trim()})`
 }
 
 export class ServerInitiatedSpeech implements PromptedSpeech {

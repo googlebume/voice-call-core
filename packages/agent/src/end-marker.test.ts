@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { outcomeForMode, stripEndCallMarker } from './end-marker.js'
+import { outcomeForProfile, stripEndCallMarker } from './end-marker.js'
 
 describe('stripEndCallMarker', () => {
     test('plain marker ends without outcome', () => {
@@ -9,10 +9,10 @@ describe('stripEndCallMarker', () => {
         expect(result.text).toBe('Добре, домовились.')
     })
 
-    test('marker with deal outcome', () => {
-        const result = stripEndCallMarker('Чудово [END_CALL:deal]')
+    test('marker with an outcome', () => {
+        const result = stripEndCallMarker('Чудово [END_CALL:success]')
         expect(result.shouldEnd).toBe(true)
-        expect(result.outcome).toBe('deal')
+        expect(result.outcome).toBe('success')
         expect(result.text).toBe('Чудово')
     })
 
@@ -44,9 +44,9 @@ describe('stripEndCallMarker', () => {
     })
 
     test('function notation with an outcome is recognised', () => {
-        const result = stripEndCallMarker('Домовились, чекаю договір. end_call(outcome=deal)')
+        const result = stripEndCallMarker('Домовились, чекаю договір. end_call(outcome=success)')
         expect(result.shouldEnd).toBe(true)
-        expect(result.outcome).toBe('deal')
+        expect(result.outcome).toBe('success')
         expect(result.text).toBe('Домовились, чекаю договір.')
     })
 
@@ -68,29 +68,29 @@ describe('stripEndCallMarker', () => {
     })
 })
 
-describe('outcomeForMode', () => {
-    test('an authoring marker keeps its interview outcome', () => {
-        const result = stripEndCallMarker('Дякую, бриф зібрано. [END_CALL:brief_ready]')
+describe('outcomeForProfile', () => {
+    test('an interview marker keeps its interview outcome', () => {
+        const result = stripEndCallMarker('Дякую, бриф зібрано. [END_CALL:complete]')
         expect(result.shouldEnd).toBe(true)
-        expect(result.outcome).toBe('brief_ready')
+        expect(result.outcome).toBe('complete')
         expect(result.text).toBe('Дякую, бриф зібрано.')
-        expect(outcomeForMode(result.outcome, 'authoring')).toBe('brief_ready')
-        expect(outcomeForMode(stripEndCallMarker('[END_CALL:not_enough_data]').outcome, 'authoring')).toBe(
+        expect(outcomeForProfile(result.outcome, 'interview')).toBe('complete')
+        expect(outcomeForProfile(stripEndCallMarker('[END_CALL:not_enough_data]').outcome, 'interview')).toBe(
             'not_enough_data',
         )
     })
 
-    test('an outcome of another mode ends the call without one', () => {
-        expect(outcomeForMode('brief_ready', 'training')).toBe('')
-        expect(outcomeForMode('not_enough_data', 'free')).toBe('')
-        expect(outcomeForMode('deal', 'authoring')).toBe('')
-        expect(outcomeForMode('refusal', 'exam')).toBe('refusal')
-        expect(outcomeForMode('', 'authoring')).toBe('')
+    test('an outcome of another profile ends the call without one', () => {
+        expect(outcomeForProfile('complete', 'counterpart')).toBe('')
+        expect(outcomeForProfile('not_enough_data', 'counterpart')).toBe('')
+        expect(outcomeForProfile('success', 'interview')).toBe('')
+        expect(outcomeForProfile('refusal', 'counterpart')).toBe('refusal')
+        expect(outcomeForProfile('', 'interview')).toBe('')
     })
 
-    test('silence, abuse and the timer end an interview without a training outcome', () => {
-        expect(outcomeForMode('refusal', 'authoring')).toBe('')
-        expect(outcomeForMode('timeout', 'authoring')).toBe('')
-        expect(outcomeForMode('timeout', 'training')).toBe('timeout')
+    test('silence, abuse and the timer end an interview without a counterpart outcome', () => {
+        expect(outcomeForProfile('refusal', 'interview')).toBe('')
+        expect(outcomeForProfile('timeout', 'interview')).toBe('')
+        expect(outcomeForProfile('timeout', 'counterpart')).toBe('timeout')
     })
 })

@@ -3,7 +3,6 @@ import { initializeLogger } from '../node_modules/@livekit/agents/dist/log.js'
 import {
     createRealtimeModel,
     createRealtimeSession,
-    GPT_LIVE_BACKEND_INSTRUCTIONS,
     TrackedGPTLiveModel,
 } from './realtime-model.js'
 import type { AgentSessionConfig } from './session-config.js'
@@ -11,7 +10,7 @@ import type { WorkerConfig } from './config.js'
 
 const baseConfig: AgentSessionConfig = {
     sessionId: 's1',
-    mode: 'training',
+    profile: 'counterpart',
     channel: 'browser',
     locale: 'uk',
     followSpokenLanguage: false,
@@ -47,7 +46,7 @@ const baseConfig: AgentSessionConfig = {
 }
 
 const baseWorker: WorkerConfig = {
-    voiceOrchUrl: 'http://localhost:6014',
+    coreUrl: 'http://localhost:6014',
     internalToken: 'a'.repeat(32),
     realtimeModelFallback: 'gpt-realtime-2',
     transcribeModelFallback: 'gpt-4o-mini-transcribe',
@@ -204,11 +203,11 @@ describe('createRealtimeModel', () => {
         expect(openai.pinsInputLanguage).toBe(true)
     })
 
-    test('lets OpenAI and Gemini recognize other spoken languages in a new course interview', () => {
+    test('lets OpenAI and Gemini recognize other spoken languages in a new interview', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['OPENAI_API_KEY'] = 'test-openai-key'
         process.env['GEMINI_API_KEY'] = 'test-gemini-key'
-        const config = { ...baseConfig, mode: 'authoring', followSpokenLanguage: true } as const
+        const config = { ...baseConfig, profile: 'interview', followSpokenLanguage: true } as const
         const openai = createRealtimeModel(config, baseWorker)
         const gemini = createRealtimeModel({
             ...config,
@@ -453,7 +452,7 @@ describe('createRealtimeModel for GPT-Live', () => {
         expect(options.voice).toBe('cedar')
         expect(options.delegation).toBe('responses')
         expect(options.responsesOptions).toEqual({
-            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+            instructions: expect.stringContaining('You are the backend of a voice call'),
             model: 'gpt-5.6-luna',
             reasoning: { effort: 'low' },
         })
@@ -471,21 +470,21 @@ describe('createRealtimeModel for GPT-Live', () => {
         )
 
         expect((handle.llm as TrackedGPTLiveModel)._opts.responsesOptions).toEqual({
-            instructions: GPT_LIVE_BACKEND_INSTRUCTIONS,
+            instructions: expect.stringContaining('You are the backend of a voice call'),
         })
     })
 
-    test('delegates multilingual course interview endings using the brief outcomes', () => {
+    test('delegates multilingual interview endings using the brief outcomes', () => {
         initializeLogger({ pretty: false, level: 'silent' })
         process.env['OPENAI_API_KEY'] = 'test-openai-key'
         const handle = createRealtimeModel(
-            { ...gptLive, mode: 'authoring', followSpokenLanguage: true },
+            { ...gptLive, profile: 'interview', followSpokenLanguage: true },
             baseWorker,
         )
 
         const instructions = (handle.llm as TrackedGPTLiveModel)._opts.responsesOptions?.instructions
-        expect(instructions).toContain('supported languages')
-        expect(instructions).toContain('brief_ready')
+        expect(instructions).toContain('in any language')
+        expect(instructions).toContain('complete')
         expect(instructions).toContain('not_enough_data')
     })
 
@@ -525,7 +524,7 @@ describe('TrackedGPTLiveModel transcript timing', () => {
         })
         session.emit('openai_server_event_received', { type: 'session.output_transcript.delta', delta: 'Слухаю' })
 
-        expect(events).toEqual(['started', 'manager:Алло@6000-6500', 'client:Слухаю@null-null'])
+        expect(events).toEqual(['started', 'user:Алло@6000-6500', 'agent:Слухаю@null-null'])
         await session.close()
     })
 })

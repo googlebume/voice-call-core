@@ -7,7 +7,7 @@ export interface UnrecoverableEndDeps {
     sessionId: string
     isHangupCommitted: () => boolean
     commitHangup: () => void
-    isClientSpeaking: () => boolean
+    isAgentSpeaking: () => boolean
     endSession: (reason: 'error') => void
     sleep: (ms: number) => Promise<void>
     pollMs: number
@@ -33,7 +33,7 @@ export function createUnrecoverableEnd(deps: UnrecoverableEndDeps): Unrecoverabl
             deps.commitHangup()
             log.error('realtime session unrecoverable', { session_id: deps.sessionId, reason })
             await endWhenSilent({
-                isSpeaking: deps.isClientSpeaking,
+                isSpeaking: deps.isAgentSpeaking,
                 end: () => {
                     deps.endSession('error')
                 },
@@ -41,7 +41,7 @@ export function createUnrecoverableEnd(deps: UnrecoverableEndDeps): Unrecoverabl
                 pollMs: deps.pollMs,
                 maxWaitMs: deps.maxWaitMs,
                 onTimeout: () => {
-                    log.warn('client still speaking at the unrecoverable-error deadline, ending anyway', {
+                    log.warn('agent still speaking at the unrecoverable-error deadline, ending anyway', {
                         session_id: deps.sessionId,
                     })
                 },

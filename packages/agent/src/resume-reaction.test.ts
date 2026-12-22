@@ -9,7 +9,7 @@ const base = {
 }
 
 describe('resolveResumeTone', () => {
-    it('grades the tone by how long the client was left waiting', () => {
+    it('grades the tone by how long the agent was left waiting', () => {
         expect(resolveResumeTone(59, 1)).toBe('mild')
         expect(resolveResumeTone(60, 1)).toBe('annoyed')
         expect(resolveResumeTone(180, 1)).toBe('annoyed')
@@ -24,7 +24,7 @@ describe('resolveResumeTone', () => {
 })
 
 describe('buildResumeInstruction', () => {
-    it('tells the client to speak first without greeting again', () => {
+    it('tells the agent to speak first without greeting again', () => {
         const instruction = buildResumeInstruction({ ...base, tone: 'mild' }, () => 0)
 
         expect(instruction).toContain('Заговори першим')

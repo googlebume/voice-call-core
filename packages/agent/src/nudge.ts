@@ -1,4 +1,5 @@
 import { llm, voice } from '@livekit/agents'
+import { ASSISTANT_NUDGES, resolvePrompt, type SessionProfile } from './prompts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log } from './logger.js'
 import type { PacingPhase } from './pacing.js'
@@ -139,7 +140,7 @@ const MIN_INTERVAL_MS = 45_000
 const MAX_NUDGES = 6
 
 /**
- * Variety nudges keep their own budget instead of drawing on MAX_NUDGES: a chatty client can
+ * Variety nudges keep their own budget instead of drawing on MAX_NUDGES: a chatty agent can
  * repeat itself many times, and letting that starve the pacing nudges would cost the call its
  * wrap-up - the one nudge that actually ends the session.
  */
@@ -226,6 +227,7 @@ export class Nudger {
         deliver: (text: string) => Promise<void>,
         localeOrNow: AgentLocale | (() => number) = AGENT_LOCALE_DEFAULT,
         now: () => number = Date.now,
+        private readonly profile: SessionProfile = 'counterpart',
     ) {
         this.deliver = deliver
         if (typeof localeOrNow === 'function') {
@@ -250,6 +252,12 @@ export class Nudger {
             return
         }
 
+        // An empty text switches the trigger off, and must not use up the interval of the next one.
+        const text = this.nextText(trigger)
+        if (text === '') {
+            return
+        }
+
         this.lastNudgeAtMs = now
         this.lastTrigger = trigger
         if (isVariety) {
@@ -258,7 +266,7 @@ export class Nudger {
             this.nudgeCount += 1
         }
 
-        void this.deliver(this.nextText(trigger)).catch((err: unknown) => {
+        void this.deliver(text).catch((err: unknown) => {
             log.warn('nudge delivery rejected', {
                 trigger,
                 error: err instanceof Error ? err.message : String(err),
@@ -269,9 +277,16 @@ export class Nudger {
     /** Walks the trigger's wordings in order, wrapping around once they run out. */
     private nextText(trigger: NudgeTrigger): string {
         const localeTexts = NUDGE_TEXTS[this.locale] ?? NUDGE_TEXTS[AGENT_LOCALE_DEFAULT]
-        const variants = localeTexts[trigger]
+        const variants =
+            this.profile === 'counterpart' ? localeTexts[trigger] : (ASSISTANT_NUDGES[trigger] ?? [])
         const index = this.sent.get(trigger) ?? 0
         this.sent.set(trigger, index + 1)
-        return variants[index % variants.length] ?? variants[0] ?? ''
+        const text = variants[index % variants.length] ?? variants[0] ?? ''
+        return resolvePrompt('nudge', text, {
+            profile: this.profile,
+            locale: this.locale,
+            trigger,
+            attempt: index + 1,
+        })
     }
 }

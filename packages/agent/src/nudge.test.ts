@@ -52,7 +52,7 @@ describe('Nudger', () => {
         expect(sink.texts).toHaveLength(1)
     })
 
-    test('a chatty client burning the variety budget still gets its wrap-up', () => {
+    test('a chatty agent burning the variety budget still gets its wrap-up', () => {
         const sink = collector()
         const time = clock()
         const nudger = new Nudger(sink.deliver, time.now)

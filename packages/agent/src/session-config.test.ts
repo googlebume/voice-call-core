@@ -6,17 +6,17 @@ import {
     reportEventWithRetry,
     retryEvent,
     sendEvent,
-    voiceOrchHost,
+    coreHost,
 } from './session-config.js'
 
-describe('voiceOrchHost', () => {
+describe('coreHost', () => {
     test('returns the host of a valid orch URL', () => {
-        expect(voiceOrchHost('http://localhost:6014')).toBe('localhost:6014')
-        expect(voiceOrchHost('http://backend:6014/')).toBe('backend:6014')
+        expect(coreHost('http://localhost:6014')).toBe('localhost:6014')
+        expect(coreHost('http://backend:6014/')).toBe('backend:6014')
     })
 
     test('marks a broken URL without throwing', () => {
-        expect(voiceOrchHost('not-a-url')).toBe('invalid-url')
+        expect(coreHost('not-a-url')).toBe('invalid-url')
     })
 })
 
@@ -57,26 +57,27 @@ describe('parseAgentConfig locale handling', () => {
         expect(config.realtimeModel).toBe('gemini-live-2.5-flash-preview')
     })
 
-    test('reads the session mode and keeps the orchestrator document lookup flag in every mode', () => {
-        const training = parseAgentConfig({ ...basePayload, mode: 'training', kb_lookup_enabled: true }, 'test-session')
-        expect(training.mode).toBe('training')
-        expect(training.kbLookupEnabled).toBe(true)
+    test('reads the session profile and keeps the server document lookup flag in every profile', () => {
+        const dialog = parseAgentConfig({ ...basePayload, profile: 'counterpart', kb_lookup_enabled: true }, 'test-session')
+        expect(dialog.profile).toBe('counterpart')
+        expect(dialog.kbLookupEnabled).toBe(true)
 
-        const interview = parseAgentConfig({ ...basePayload, mode: 'authoring', kb_lookup_enabled: true }, 'test-session')
-        expect(interview.mode).toBe('authoring')
+        const interview = parseAgentConfig({ ...basePayload, profile: 'interview', kb_lookup_enabled: true }, 'test-session')
+        expect(interview.profile).toBe('interview')
         expect(interview.kbLookupEnabled).toBe(true)
-        expect(parseAgentConfig({ ...basePayload, mode: 'authoring', kb_lookup_enabled: false }, 'test-session').kbLookupEnabled).toBe(false)
+        expect(parseAgentConfig({ ...basePayload, profile: 'interview', kb_lookup_enabled: false }, 'test-session').kbLookupEnabled).toBe(false)
 
-        expect(parseAgentConfig(basePayload, 'test-session').mode).toBe('free')
+        expect(parseAgentConfig(basePayload, 'test-session').profile).toBe('assistant')
     })
 
-    test('only follows the spoken language when the orchestrator enables it for authoring', () => {
-        const parse = (mode: string, flag?: boolean): boolean =>
-            parseAgentConfig({ ...basePayload, mode, follow_spoken_language: flag }, 'test-session').followSpokenLanguage
+    test('follows the spoken language only when the server enables it', () => {
+        const parse = (profile: string, flag?: boolean): boolean =>
+            parseAgentConfig({ ...basePayload, profile, follow_spoken_language: flag }, 'test-session').followSpokenLanguage
 
-        expect(parse('authoring', true)).toBe(true)
-        expect(parse('authoring')).toBe(false)
-        expect(parse('training', true)).toBe(false)
+        expect(parse('interview', true)).toBe(true)
+        expect(parse('interview')).toBe(false)
+        expect(parse('assistant', true)).toBe(true)
+        expect(parse('counterpart')).toBe(false)
     })
 
     test('parses the GPT-Live backend model and reasoning effort', () => {
@@ -93,27 +94,22 @@ describe('parseAgentConfig locale handling', () => {
         expect(config.liveBackendReasoningEffort).toBe('low')
     })
 
-    test('an orchestrator without GPT-Live fields leaves the backend empty', () => {
+    test('a server without GPT-Live fields leaves the backend empty', () => {
         const config = parseAgentConfig(basePayload, 'test-session')
         expect(config.liveBackendModel).toBe('')
         expect(config.liveBackendReasoningEffort).toBe('')
     })
 
-    test('falls back to openai on unknown provider', () => {
-        const config = parseAgentConfig(
-            {
-                ...basePayload,
-                voice_provider: 'unknown-provider',
-            },
-            'test-session',
-        )
-        expect(config.provider).toBe('openai')
+    test('refuses an unknown provider', () => {
+        expect(() =>
+            parseAgentConfig({ ...basePayload, voice_provider: 'unknown-provider' }, 'test-session'),
+        ).toThrow('unknown voice provider')
     })
 })
 
 describe('agent event delivery', () => {
-    const cfg = { voiceOrchUrl: 'http://voice-orch.test', internalToken: 'x'.repeat(32) } as WorkerConfig
-    const event = { event: 'manager_left', occurred_at: '2026-10-12T10:00:00.000Z' } as const
+    const cfg = { coreUrl: 'http://voice-orch.test', internalToken: 'x'.repeat(32) } as WorkerConfig
+    const event = { event: 'user_left', occurred_at: '2026-10-12T10:00:00.000Z' } as const
     const originalFetch = globalThis.fetch
 
     function respondWith(...responses: Array<number | 'network' | 'timeout'>): { bodies: string[] } {

@@ -12,7 +12,7 @@ interface ReportedTurn {
 }
 
 const config = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'test-token',
 } as WorkerConfig
 
@@ -61,16 +61,16 @@ async function flush(): Promise<void> {
 }
 
 describe('TurnTracker timecodes', () => {
-    test('reports the manager turn at the start of the speech, not at the final transcript', async () => {
+    test('reports the user turn at the start of the speech, not at the final transcript', async () => {
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 1_400
-        tracker.onManagerText('добрий', false)
+        tracker.onUserText('добрий', false)
         publisher.offsetMs = 5_000
-        tracker.onManagerText('добрий день', true)
+        tracker.onUserText('добрий день', true)
 
         await flush()
 
@@ -83,13 +83,13 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 2_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 2_500
-        tracker.onManagerText('я хотів', false)
+        tracker.onUserText('я хотів', false)
         publisher.offsetMs = 3_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 6_000
-        tracker.onManagerText('я хотів запитати', true)
+        tracker.onUserText('я хотів запитати', true)
 
         await flush()
 
@@ -101,16 +101,16 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 4_000
-        tracker.onManagerText('перша', true)
+        tracker.onUserText('перша', true)
         publisher.offsetMs = 4_200
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
 
         publisher.offsetMs = 9_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 12_000
-        tracker.onManagerText('друга', true)
+        tracker.onUserText('друга', true)
 
         await flush()
 
@@ -122,16 +122,16 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 4_000
-        tracker.onManagerText('перша', true)
+        tracker.onUserText('перша', true)
         publisher.offsetMs = 4_200
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
 
         publisher.offsetMs = 9_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 12_000
-        tracker.onManagerText('друга', true)
+        tracker.onUserText('друга', true)
 
         await flush()
 
@@ -143,36 +143,36 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 4_000
-        tracker.onManagerText('перша', true)
+        tracker.onUserText('перша', true)
         publisher.offsetMs = 4_200
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
 
         publisher.offsetMs = 9_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 12_000
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
         publisher.offsetMs = 12_200
-        tracker.onManagerText('друга', true)
+        tracker.onUserText('друга', true)
 
         await flush()
 
         expect(reported.map((turn) => turn.offset_ms)).toEqual([1_000, 9_000])
     })
 
-    test('uses the agent speech start for the client turn', async () => {
+    test('uses the agent speech start for the agent turn', async () => {
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 7_000
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 11_000
-        tracker.onClientText('слухаю вас')
+        tracker.onAgentText('слухаю вас')
 
         await flush()
 
-        expect(reported[0]?.speaker).toBe('client')
+        expect(reported[0]?.speaker).toBe('agent')
         expect(reported[0]?.offset_ms).toBe(7_000)
     })
 
@@ -181,9 +181,9 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 2_000
-        tracker.onManagerText('без vad', false)
+        tracker.onUserText('без vad', false)
         publisher.offsetMs = 8_000
-        tracker.onManagerText('без vad повністю', true)
+        tracker.onUserText('без vad повністю', true)
 
         await flush()
 
@@ -195,20 +195,20 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 2_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 2_400
-        tracker.onManagerText('я хотів би', false)
+        tracker.onUserText('я хотів би', false)
         tracker.setPaused(true)
         publisher.offsetMs = 3_000
-        tracker.onManagerText('я хотів би уточнити', true)
+        tracker.onUserText('я хотів би уточнити', true)
         publisher.offsetMs = 9_000
         tracker.setPaused(false)
         publisher.offsetMs = 9_200
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 9_400
-        tracker.onManagerText('уточнити ціну', false)
+        tracker.onUserText('уточнити ціну', false)
         publisher.offsetMs = 12_000
-        tracker.onManagerText('уточнити ціну', true)
+        tracker.onUserText('уточнити ціну', true)
 
         await flush()
 
@@ -221,14 +221,14 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         tracker.setPaused(true)
         publisher.offsetMs = 5_000
         tracker.setPaused(false)
         publisher.offsetMs = 6_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 8_000
-        tracker.onManagerText('після паузи', true)
+        tracker.onUserText('після паузи', true)
 
         await flush()
 
@@ -241,10 +241,10 @@ describe('TurnTracker timecodes', () => {
 
         tracker.setPaused(true)
         publisher.offsetMs = 4_000
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         tracker.setPaused(true)
         publisher.offsetMs = 7_000
-        tracker.onClientText('я слухаю')
+        tracker.onAgentText('я слухаю')
 
         await flush()
 
@@ -256,11 +256,11 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 41_781
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 46_800
-        tracker.onManagerText('я хочу, щоб ми зробили попередній крок', true)
+        tracker.onUserText('я хочу, щоб ми зробили попередній крок', true)
         publisher.offsetMs = 50_570
-        tracker.onManagerText('і паралельно узгодили принцип', true)
+        tracker.onUserText('і паралельно узгодили принцип', true)
 
         await flush()
 
@@ -272,11 +272,11 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 464_272
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 470_500
-        tracker.onClientText('добре, давайте я коротко порівняю')
+        tracker.onAgentText('добре, давайте я коротко порівняю')
         publisher.offsetMs = 511_822
-        tracker.onClientText('для нашого розміру ваша пропозиція виглядає так')
+        tracker.onAgentText('для нашого розміру ваша пропозиція виглядає так')
 
         await flush()
 
@@ -288,13 +288,13 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 4_000
-        tracker.onManagerText('перша', true)
+        tracker.onUserText('перша', true)
         publisher.offsetMs = 4_200
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
         publisher.offsetMs = 4_600
-        tracker.onManagerText('хвіст тієї самої фрази', true)
+        tracker.onUserText('хвіст тієї самої фрази', true)
 
         await flush()
 
@@ -306,22 +306,22 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 794
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 1_500
-        tracker.onClientText('Алло.')
+        tracker.onAgentText('Алло.')
         publisher.offsetMs = 1_800
-        tracker.markSpeechEnd('client')
+        tracker.markSpeechEnd('agent')
 
         publisher.offsetMs = 7_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 9_800
-        tracker.markSpeechEnd('manager')
+        tracker.markSpeechEnd('user')
         publisher.offsetMs = 10_443
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 10_600
-        tracker.onManagerText('перша частина', true)
+        tracker.onUserText('перша частина', true)
         publisher.offsetMs = 13_000
-        tracker.onManagerText('друга частина', true)
+        tracker.onUserText('друга частина', true)
 
         await flush()
 
@@ -333,63 +333,63 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 2_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 5_000
-        tracker.onManagerText('перший фрагмент', true)
+        tracker.onUserText('перший фрагмент', true)
         publisher.offsetMs = 7_000
-        tracker.onManagerText('другий фрагмент', true)
+        tracker.onUserText('другий фрагмент', true)
 
         await flush()
 
         expect(reported.map((turn) => turn.offset_ms)).toEqual([2_000, 2_000])
     })
 
-    test('the manager turn after a pause follows the client turn spoken during it', async () => {
+    test('the user turn after a pause follows the agent turn spoken during it', async () => {
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 2_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 2_500
-        tracker.onManagerText('я хотів', false)
+        tracker.onUserText('я хотів', false)
         tracker.setPaused(true)
         publisher.offsetMs = 4_000
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 5_000
-        tracker.onClientText('перепрошую')
+        tracker.onAgentText('перепрошую')
         publisher.offsetMs = 9_000
         tracker.setPaused(false)
         publisher.offsetMs = 9_500
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 9_800
-        tracker.onManagerText('продовжую', false)
+        tracker.onUserText('продовжую', false)
         publisher.offsetMs = 12_000
-        tracker.onManagerText('продовжую думку', true)
+        tracker.onUserText('продовжую думку', true)
 
         await flush()
 
-        expect(reported.map((turn) => turn.speaker)).toEqual(['client', 'manager'])
+        expect(reported.map((turn) => turn.speaker)).toEqual(['agent', 'user'])
         expect(reported[0]?.turn_index).toBeLessThan(reported[1]?.turn_index ?? -1)
         expect(reported[1]?.offset_ms).toBe(9_500)
     })
 
-    test('keeps the interrupted client start when the manager barges in before the item is added', async () => {
+    test('keeps the interrupted agent start when the user barges in before the item is added', async () => {
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 1_000
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 2_500
-        tracker.markSpeechStart('manager')
-        tracker.markSpeechEnd('client')
+        tracker.markSpeechStart('user')
+        tracker.markSpeechEnd('agent')
         publisher.offsetMs = 4_000
-        tracker.onClientText('я хотів сказати більше')
-        tracker.onManagerText('зачекайте', true)
+        tracker.onAgentText('я хотів сказати більше')
+        tracker.onUserText('зачекайте', true)
 
         await flush()
 
-        const client = reported.find((turn) => turn.speaker === 'client')
-        expect(client?.offset_ms).toBe(1_000)
+        const agent = reported.find((turn) => turn.speaker === 'agent')
+        expect(agent?.offset_ms).toBe(1_000)
     })
 
     test('a replica with no speaking mark at all falls back to its arrival, never to a guess', async () => {
@@ -397,37 +397,37 @@ describe('TurnTracker timecodes', () => {
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 3_400
-        tracker.onClientText('так')
+        tracker.onAgentText('так')
 
         await flush()
 
-        const client = reported.find((turn) => turn.speaker === 'client')
-        expect(client?.offset_ms).toBe(3_400)
+        const agent = reported.find((turn) => turn.speaker === 'agent')
+        expect(agent?.offset_ms).toBe(3_400)
     })
 
-    test('a later client turn with no audio playback falls back to its arrival, not an unrelated earlier turn\'s mark', async () => {
+    test('a later agent turn with no audio playback falls back to its arrival, not an unrelated earlier turn\'s mark', async () => {
         // Reproduces a Gemini quirk: a reply's transcript lands via ConversationItemAdded
         // with no AgentStateChanged("speaking") ever firing for it - the audio never played.
-        // A manager turn in between rules out "just a trailing fragment of the same reply":
-        // reusing the earlier, unrelated client turn's already-consumed start would give two
+        // A user turn in between rules out "just a trailing fragment of the same reply":
+        // reusing the earlier, unrelated agent turn's already-consumed start would give two
         // different turns the exact same timecode, which is worse than falling back to "now".
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
 
         publisher.offsetMs = 5_000
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         publisher.offsetMs = 8_000
-        tracker.onClientText('перша репліка')
+        tracker.onAgentText('перша репліка')
         publisher.offsetMs = 8_200
-        tracker.markSpeechEnd('client')
+        tracker.markSpeechEnd('agent')
 
         publisher.offsetMs = 15_000
-        tracker.markSpeechStart('manager')
+        tracker.markSpeechStart('user')
         publisher.offsetMs = 18_000
-        tracker.onManagerText('репліка менеджера', true)
+        tracker.onUserText('репліка співрозмовника', true)
 
         publisher.offsetMs = 20_000
-        tracker.onClientText('друга репліка без звуку')
+        tracker.onAgentText('друга репліка без звуку')
 
         await flush()
 
@@ -449,15 +449,15 @@ describe('TurnTracker hangup marker', () => {
             },
         )
 
-        tracker.onClientText('на цьому все, до побачення [END_CALL:refusal]')
-        tracker.onClientText('ще раз до побачення [END_CALL:refusal]')
+        tracker.onAgentText('на цьому все, до побачення [END_CALL:refusal]')
+        tracker.onAgentText('ще раз до побачення [END_CALL:refusal]')
 
         await flush()
 
         expect(outcomes).toEqual(['refusal'])
     })
 
-    // The marker is how the client says goodbye, and a goodbye turned down early has to be heard
+    // The marker is how the agent says goodbye, and a goodbye turned down early has to be heard
     // again later - otherwise the first refusal silences every hangup for the rest of the call and
     // the session runs to its hard stop.
     test('hears the next goodbye after one was turned down', async () => {
@@ -478,9 +478,9 @@ describe('TurnTracker hangup marker', () => {
             },
         )
 
-        tracker.onClientText('зараз не на часі, до побачення [END_CALL:refusal]')
+        tracker.onAgentText('зараз не на часі, до побачення [END_CALL:refusal]')
         await flush()
-        tracker.onClientText('добре, тоді все - до побачення [END_CALL:timeout]')
+        tracker.onAgentText('добре, тоді все - до побачення [END_CALL:timeout]')
         await flush()
 
         expect(outcomes).toEqual(['refusal', 'timeout'])
@@ -500,8 +500,8 @@ describe('TurnTracker resume continuity', () => {
             7,
         )
 
-        tracker.markSpeechStart('manager')
-        tracker.onManagerText('я повернувся', true)
+        tracker.markSpeechStart('user')
+        tracker.onUserText('я повернувся', true)
         await flush()
 
         expect(reported[0]?.turn_index).toBe(7)
@@ -512,10 +512,10 @@ describe('TurnTracker resume continuity', () => {
         const tracker = trackerWith(publisher)
 
         tracker.markNextAgentTurnAsResumeReaction()
-        tracker.markSpeechStart('client')
-        tracker.onClientText('ви ще там?')
-        tracker.markSpeechStart('client')
-        tracker.onClientText('то що вирішуємо?')
+        tracker.markSpeechStart('agent')
+        tracker.onAgentText('ви ще там?')
+        tracker.markSpeechStart('agent')
+        tracker.onAgentText('то що вирішуємо?')
         await flush()
 
         expect(reported[0]?.is_resume_reaction).toBe(true)
@@ -550,7 +550,7 @@ describe('TurnTracker report delivery', () => {
         })
     }
 
-    test('retries a turn the orchestrator could not take and keeps its index and timecode', async () => {
+    test('retries a turn the server could not take and keeps its index and timecode', async () => {
         const seen = failingFetch([503, 'network', 204])
         const slept: number[] = []
         const publisher = new FakePublisher()
@@ -559,13 +559,13 @@ describe('TurnTracker report delivery', () => {
         })
 
         publisher.offsetMs = 2_000
-        tracker.onClientText('Добрий день')
+        tracker.onAgentText('Добрий день')
         await tracker.waitForReports(1_000)
 
         expect(seen.attempts).toEqual([0, 0, 0])
         expect(slept).toEqual([500, 1_000])
         expect(reported).toEqual([
-            { turn_index: 0, speaker: 'client', text: 'Добрий день', offset_ms: 2_000, is_resume_reaction: false },
+            { turn_index: 0, speaker: 'agent', text: 'Добрий день', offset_ms: 2_000, is_resume_reaction: false },
         ])
     })
 
@@ -573,7 +573,7 @@ describe('TurnTracker report delivery', () => {
         const seen = failingFetch([400])
         const tracker = retryingTracker(new FakePublisher(), async () => undefined)
 
-        tracker.onClientText('Добрий день')
+        tracker.onAgentText('Добрий день')
         await tracker.waitForReports(1_000)
 
         expect(seen.attempts).toEqual([0])
@@ -583,7 +583,7 @@ describe('TurnTracker report delivery', () => {
         const seen = failingFetch(['network'])
         const tracker = retryingTracker(new FakePublisher(), async () => undefined)
 
-        tracker.onClientText('Добрий день')
+        tracker.onAgentText('Добрий день')
         await tracker.waitForReports(1_000)
 
         expect(seen.attempts).toHaveLength(6)
@@ -592,7 +592,7 @@ describe('TurnTracker report delivery', () => {
     test('a healthy turn is sent once and leaves nothing in flight', async () => {
         const tracker = retryingTracker(new FakePublisher(), async () => undefined)
 
-        tracker.onClientText('Добрий день')
+        tracker.onAgentText('Добрий день')
         await tracker.waitForReports(1_000)
 
         expect(reported).toHaveLength(1)
@@ -611,7 +611,7 @@ describe('TurnTracker report delivery', () => {
                 }),
         )
 
-        tracker.onClientText('Добрий день')
+        tracker.onAgentText('Добрий день')
         const started = Date.now()
         await tracker.waitForReports(30)
 
@@ -627,30 +627,30 @@ describe('TurnTracker with a GPT-Live transcript', () => {
         tracker.enableDuplexTranscript(() => now)
         tracker.onDuplexSessionStarted()
 
-        // The reply is heard at 7.3s, before the manager's 6.0-7.0s turn is transcribed; the
+        // The reply is heard at 7.3s, before the user's 6.0-7.0s turn is transcribed; the
         // model timeline happens to match the wall clock here.
         now = 7_300
-        tracker.markSpeechStart('client')
+        tracker.markSpeechStart('agent')
         now = 7_400
-        tracker.onDuplexDelta('client', { text: 'Слухаю вас,', startMs: 7_300, endMs: 7_700 })
+        tracker.onDuplexDelta('agent', { text: 'Слухаю вас,', startMs: 7_300, endMs: 7_700 })
         now = 7_900
-        tracker.onDuplexDelta('manager', { text: 'Алло', startMs: 6_000, endMs: 6_500 })
+        tracker.onDuplexDelta('user', { text: 'Алло', startMs: 6_000, endMs: 6_500 })
         now = 8_400
-        tracker.onDuplexDelta('manager', { text: ', так-так, чую', startMs: 6_600, endMs: 7_000 })
-        tracker.onManagerText('Алло, так-так, чую', true)
-        tracker.onDuplexDelta('client', { text: ' хто це?', startMs: 7_800, endMs: 8_300 })
-        tracker.onClientText('Слухаю вас, хто це?')
+        tracker.onDuplexDelta('user', { text: ', так-так, чую', startMs: 6_600, endMs: 7_000 })
+        tracker.onUserText('Алло, так-так, чую', true)
+        tracker.onDuplexDelta('agent', { text: ' хто це?', startMs: 7_800, endMs: 8_300 })
+        tracker.onAgentText('Слухаю вас, хто це?')
         now = 20_000
         await tracker.waitForReports(1_000)
 
         expect(reported.map((turn) => [turn.turn_index, turn.speaker, turn.text, turn.offset_ms])).toEqual([
-            [0, 'manager', 'Алло, так-так, чую', 6_000],
-            [1, 'client', 'Слухаю вас, хто це?', 7_300],
+            [0, 'user', 'Алло, так-так, чую', 6_000],
+            [1, 'agent', 'Слухаю вас, хто це?', 7_300],
         ])
-        expect(tracker.lastManagerText()).toBe('Алло, так-так, чую')
+        expect(tracker.lastUserText()).toBe('Алло, так-так, чую')
     })
 
-    test('a paused call takes no manager text into the transcript', async () => {
+    test('a paused call takes no user text into the transcript', async () => {
         const publisher = new FakePublisher()
         const tracker = trackerWith(publisher)
         let now = 0
@@ -658,7 +658,7 @@ describe('TurnTracker with a GPT-Live transcript', () => {
         tracker.onDuplexSessionStarted()
         tracker.setPaused(true)
         now = 1_000
-        tracker.onDuplexDelta('manager', { text: 'це не для запису', startMs: 500, endMs: 900 })
+        tracker.onDuplexDelta('user', { text: 'це не для запису', startMs: 500, endMs: 900 })
         tracker.setPaused(false)
         now = 20_000
         await tracker.waitForReports(1_000)

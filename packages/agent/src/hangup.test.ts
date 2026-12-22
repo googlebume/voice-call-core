@@ -26,7 +26,7 @@ function harness(speakingTicks: number) {
 }
 
 describe('endWhenSilent', () => {
-    test('ends immediately when the client is already silent', async () => {
+    test('ends immediately when the agent is already silent', async () => {
         const { state, run } = harness(0)
         await run()
 
@@ -34,7 +34,7 @@ describe('endWhenSilent', () => {
         expect(state.slept).toBe(0)
     })
 
-    test('waits out the client mid-sentence and only then ends', async () => {
+    test('waits out the agent mid-sentence and only then ends', async () => {
         const { state, run } = harness(4)
         await run()
 

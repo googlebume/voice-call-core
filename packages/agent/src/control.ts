@@ -10,7 +10,7 @@ import {
 } from './contracts.js'
 import { log } from './logger.js'
 import type { Publisher } from './publisher.js'
-import { MANAGER_LEFT_REPORT_BACKOFF_MS, TURN_REPORT_FLUSH_TIMEOUT_MS } from './runtime-constants.js'
+import { USER_LEFT_REPORT_BACKOFF_MS, TURN_REPORT_FLUSH_TIMEOUT_MS } from './runtime-constants.js'
 import { reportEvent, reportEventWithRetry, type EventRetryOptions } from './session-config.js'
 import type { TurnTracker } from './turn-tracker.js'
 
@@ -27,12 +27,12 @@ export interface ControlHandlerOptions {
     onEnded: (reason: VoiceEndReason) => void
     onBeforeEnded?: () => Promise<void>
     /**
-     * Менеджер не повернувся у відведене вікно. Сесія при цьому не завершується - вона
+     * Співрозмовник не повернувся у відведене вікно. Сесія при цьому не завершується - вона
      * лишається живою до свого дедлайну, - тому джоб просто відпускає її.
      */
     onDetached: () => void
     onPauseChanged?: (paused: boolean) => void
-    managerLeftRetry?: EventRetryOptions
+    userLeftRetry?: EventRetryOptions
     acceptsControl?: boolean
     /** Phone only: drops the line before any report, so the callee never waits on the reports. */
     hangUpLine?: (reason: VoiceEndReason) => Promise<void>
@@ -51,7 +51,7 @@ export class ControlHandler {
     private readonly onBeforeEnded: (() => Promise<void>) | null
     private readonly onDetached: () => void
     private readonly onPauseChanged: ((paused: boolean) => void) | null
-    private readonly managerLeftRetry: EventRetryOptions
+    private readonly userLeftRetry: EventRetryOptions
     private readonly acceptsControl: boolean
     private readonly hangUpLine: ((reason: VoiceEndReason) => Promise<void>) | null
     private readonly turnFlushTimeoutMs: number
@@ -73,7 +73,7 @@ export class ControlHandler {
         this.onBeforeEnded = options.onBeforeEnded ?? null
         this.onDetached = options.onDetached
         this.onPauseChanged = options.onPauseChanged ?? null
-        this.managerLeftRetry = options.managerLeftRetry ?? { backoffMs: MANAGER_LEFT_REPORT_BACKOFF_MS }
+        this.userLeftRetry = options.userLeftRetry ?? { backoffMs: USER_LEFT_REPORT_BACKOFF_MS }
         this.acceptsControl = options.acceptsControl ?? true
         this.hangUpLine = options.hangUpLine ?? null
         this.turnFlushTimeoutMs = options.turnFlushTimeoutMs ?? TURN_REPORT_FLUSH_TIMEOUT_MS
@@ -144,7 +144,7 @@ export class ControlHandler {
     }
 
     /**
-     * Відпустити розмову, не закриваючи її. Раніше відсутність менеджера означала кінець
+     * Відпустити розмову, не закриваючи її. Раніше відсутність співрозмовника означала кінець
      * дзвінка; тепер це лише кінець цього під'єднання: рядок сесії живе далі, і до неї можна
      * повернутись. Тому - жодного `ended` ні в канал, ні на бекенд.
      */
@@ -167,23 +167,23 @@ export class ControlHandler {
                 reportEventWithRetry(
                     this.config,
                     this.sessionId,
-                    { event: 'manager_left', occurred_at: occurredAt },
-                    this.managerLeftRetry,
+                    { event: 'user_left', occurred_at: occurredAt },
+                    this.userLeftRetry,
                 ),
             )
             .then((delivery) => {
                 if (delivery !== 'delivered') {
-                    log.warn('manager_left report failed', { session_id: this.sessionId, delivery })
+                    log.warn('user_left report failed', { session_id: this.sessionId, delivery })
                 }
             })
             .catch((err: unknown) => {
-                log.warn('manager_left report failed', {
+                log.warn('user_left report failed', {
                     session_id: this.sessionId,
                     error: err instanceof Error ? err.message : String(err),
                 })
             })
             .finally(() => {
-                this.ctx.shutdown('manager_left')
+                this.ctx.shutdown('user_left')
             })
     }
 

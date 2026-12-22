@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 function geminiRealtimeSource(): string {
-    const entry = fileURLToPath(import.meta.resolve('@livekit/agents-plugin-google'))
+    const entry = fileURLToPath(import.meta.resolve('#google-plugin'))
     return readFileSync(join(dirname(entry), 'realtime', 'realtime_api.js'), 'utf8')
 }
 
@@ -68,7 +68,7 @@ describe('patched @livekit/agents-plugin-google', () => {
         expect(source).toMatch(/if \(!this\.serverVoiceActivity\) \{\n\s*this\.handleInputSpeechStarted\(\);/)
     })
 
-    test('without server voice activity the first reply audio ends the manager speech', () => {
+    test('without server voice activity the first reply audio ends the user speech', () => {
         const source = geminiRealtimeSource()
 
         expect(source).toMatch(
@@ -76,7 +76,7 @@ describe('patched @livekit/agents-plugin-google', () => {
         )
     })
 
-    // The server ends the manager's turn on a short pause, opens a reply, and the manager keeps
+    // The server ends the user's turn on a short pause, opens a reply, and the user keeps
     // talking before any of it is heard. The interrupted generation has no reader any more, so
     // the reply to the whole phrase has to open a new one.
     describe('a reply interrupted before its first audio', () => {
@@ -91,7 +91,7 @@ describe('patched @livekit/agents-plugin-google', () => {
 
         // The package exports the model only; the session class is taken from the same file.
         async function fakeSession(serverUserSpeaking: boolean): Promise<FakeSession> {
-            const entry = fileURLToPath(import.meta.resolve('@livekit/agents-plugin-google'))
+            const entry = fileURLToPath(import.meta.resolve('#google-plugin'))
             const realtime = (await import(join(dirname(entry), 'realtime', 'realtime_api.js'))) as {
                 RealtimeSession: { prototype: object }
             }
@@ -130,7 +130,7 @@ describe('patched @livekit/agents-plugin-google', () => {
             await session.interrupt()
 
             expect(interrupted?._done).toBe(true)
-            // Closing a generation reports the manager as quiet; they are still talking.
+            // Closing a generation reports the user as quiet; they are still talking.
             expect(speechStarted).toBe(1)
 
             const audio = Buffer.from(new Int16Array(240).buffer).toString('base64')
@@ -141,7 +141,7 @@ describe('patched @livekit/agents-plugin-google', () => {
             expect(session.currentGeneration?._done).toBe(false)
         })
 
-        test('does not report the manager as speaking when the interruption is not theirs', async () => {
+        test('does not report the user as speaking when the interruption is not theirs', async () => {
             const session = await fakeSession(false)
             let speechStarted = 0
             session.on('input_speech_started', () => speechStarted++)

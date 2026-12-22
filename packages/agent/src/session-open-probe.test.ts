@@ -3,7 +3,7 @@ import type { WorkerConfig } from './config.js'
 import { probeSessionOpen } from './session-config.js'
 
 const workerConfig = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'x'.repeat(32),
     requestTimeoutMs: 1_000,
 } as WorkerConfig
@@ -24,14 +24,14 @@ afterEach(() => {
 })
 
 describe('probeSessionOpen', () => {
-    test('reports an open session while the orchestrator still serves its config', async () => {
+    test('reports an open session while the server still serves its config', async () => {
         const urls = respondWith(async () => new Response('{}', { status: 200 }))
 
         expect(await probeSessionOpen(workerConfig, 'session-1')).toBe('open')
         expect(urls).toEqual(['http://voice-orch.test/internal/v1/sessions/session-1/agent-config'])
     })
 
-    test('reports a closed session once the orchestrator no longer knows it as live', async () => {
+    test('reports a closed session once the server no longer knows it as live', async () => {
         respondWith(async () => new Response('{}', { status: 404 }))
 
         expect(await probeSessionOpen(workerConfig, 'session-1')).toBe('closed')

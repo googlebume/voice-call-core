@@ -12,7 +12,7 @@ function clock(startMs: number): { now: () => number; advance: (ms: number) => v
 }
 
 describe('ResponseWatchdog', () => {
-    test('без завершеного ходу менеджера завжди ok', () => {
+    test('без завершеного ходу співрозмовника завжди ok', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
         expect(watchdog.check()).toEqual({ kind: 'ok' })
@@ -28,7 +28,7 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 25_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(11_999)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
@@ -41,7 +41,7 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 25_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(12_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
         expect(watchdog.check()).toEqual({ kind: 'ok' })
@@ -55,7 +55,7 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 25_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(25_000)
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
@@ -68,14 +68,14 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 25_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(5_000)
         watchdog.onAgentActivity()
         time.advance(20_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
 
-    test('новий хід менеджера після nudge перезапускає очікування (можливий другий nudge)', () => {
+    test('новий хід співрозмовника після nudge перезапускає очікування (можливий другий nudge)', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({
             ...DEFAULT_RESPONSE_WATCHDOG,
@@ -83,24 +83,24 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 25_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(12_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(12_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
     })
 
-    test('поки менеджер говорить, fatal не настає навіть після fatalAfterMs', () => {
+    test('поки співрозмовник говорить, fatal не настає навіть після fatalAfterMs', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
-        watchdog.onManagerTurnEnded()
-        watchdog.onManagerSpeaking(true)
+        watchdog.onUserTurnEnded()
+        watchdog.onUserSpeaking(true)
         time.advance(60_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
 
-    test('після того як менеджер замовк, відлік починається заново', () => {
+    test('після того як співрозмовник замовк, відлік починається заново', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({
             ...DEFAULT_RESPONSE_WATCHDOG,
@@ -108,10 +108,10 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 14_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
-        watchdog.onManagerSpeaking(true)
+        watchdog.onUserTurnEnded()
+        watchdog.onUserSpeaking(true)
         time.advance(20_000)
-        watchdog.onManagerSpeaking(false)
+        watchdog.onUserSpeaking(false)
         time.advance(5_999)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
         time.advance(1)
@@ -128,11 +128,11 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 14_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(6_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
-        watchdog.onManagerSpeaking(true)
-        watchdog.onManagerSpeaking(false)
+        watchdog.onUserSpeaking(true)
+        watchdog.onUserSpeaking(false)
         time.advance(14_000)
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
@@ -140,19 +140,19 @@ describe('ResponseWatchdog', () => {
     test('пауза дзвінка скидає очікування: ні nudge, ні fatal, поки вона триває', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(3_000)
         watchdog.setPaused(true)
         time.advance(60_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
 
-    test('хід менеджера, що дійшов під час паузи дзвінка, не запускає очікування', () => {
+    test('хід співрозмовника, що дійшов під час паузи дзвінка, не запускає очікування', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
         watchdog.setPaused(true)
-        watchdog.onManagerTurnEnded()
-        watchdog.onManagerSpeaking(false)
+        watchdog.onUserTurnEnded()
+        watchdog.onUserSpeaking(false)
         time.advance(60_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
         watchdog.setPaused(false)
@@ -168,35 +168,35 @@ describe('ResponseWatchdog', () => {
             fatalAfterMs: 14_000,
             now: time.now,
         })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(6_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
         watchdog.setPaused(true)
         watchdog.setPaused(false)
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(6_000)
         expect(watchdog.check()).toEqual({ kind: 'nudge' })
         time.advance(8_000)
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
 
-    test('без очікування onManagerSpeaking(false) нічого не запускає', () => {
+    test('без очікування onUserSpeaking(false) нічого не запускає', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
-        watchdog.onManagerSpeaking(true)
-        watchdog.onManagerSpeaking(false)
+        watchdog.onUserSpeaking(true)
+        watchdog.onUserSpeaking(false)
         time.advance(60_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
     })
 
-    // GPT-Live відповідає раніше, ніж фіналізує транскрипт менеджера: кінець його ходу
+    // GPT-Live відповідає раніше, ніж фіналізує транскрипт співрозмовника: кінець його ходу
     // приходить, коли клієнт уже говорить. Довга відповідь не є мовчанням моделі.
-    test('кінець ходу менеджера посеред мовлення клієнта не запускає відлік', () => {
+    test('кінець ходу співрозмовника посеред мовлення клієнта не запускає відлік', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
         watchdog.onAgentSpeaking(true)
         time.advance(500)
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(15_000)
         expect(watchdog.check()).toEqual({ kind: 'ok' })
         watchdog.onAgentSpeaking(false)
@@ -207,7 +207,7 @@ describe('ResponseWatchdog', () => {
     test('поки клієнт говорить, відлік не досягає fatal', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         time.advance(1_000)
         watchdog.onAgentSpeaking(true)
         time.advance(30_000)
@@ -217,59 +217,59 @@ describe('ResponseWatchdog', () => {
     test('перехід у thinking без мовлення не скидає відлік мертвої моделі', () => {
         const time = clock(0)
         const watchdog = new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now })
-        watchdog.onManagerTurnEnded()
+        watchdog.onUserTurnEnded()
         watchdog.onAgentSpeaking(false)
         time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs)
         expect(watchdog.check()).toEqual({ kind: 'fatal' })
     })
 
-    describe('проміжні слова менеджера (Gemini фіналізує транскрипт лише разом із відповіддю)', () => {
+    describe('проміжні слова співрозмовника (Gemini фіналізує транскрипт лише разом із відповіддю)', () => {
         const make = (): { watchdog: ResponseWatchdog; time: ReturnType<typeof clock> } => {
             const time = clock(0)
             return { time, watchdog: new ResponseWatchdog({ ...DEFAULT_RESPONSE_WATCHDOG, now: time.now }) }
         }
 
-        test('слова, а потім тиша менеджера — без фінального транскрипту все одно nudge', () => {
+        test('слова, а потім тиша співрозмовника — без фінального транскрипту все одно nudge', () => {
             const { watchdog, time } = make()
-            watchdog.onManagerSpeaking(true)
-            watchdog.onManagerWords()
+            watchdog.onUserSpeaking(true)
+            watchdog.onUserWords()
             time.advance(3_000)
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(false)
             time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs - 1)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
             time.advance(1)
             expect(watchdog.check()).toEqual({ kind: 'nudge' })
         })
 
-        test('слова прийшли вже після тиші менеджера — очікування від моменту слів', () => {
+        test('слова прийшли вже після тиші співрозмовника — очікування від моменту слів', () => {
             const { watchdog, time } = make()
-            watchdog.onManagerSpeaking(true)
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(true)
+            watchdog.onUserSpeaking(false)
             time.advance(10_000)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
-            watchdog.onManagerWords()
+            watchdog.onUserWords()
             time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
             expect(watchdog.check()).toEqual({ kind: 'nudge' })
         })
 
         test('шум без слів не озброює сторожа', () => {
             const { watchdog, time } = make()
-            watchdog.onManagerSpeaking(true)
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(true)
+            watchdog.onUserSpeaking(false)
             time.advance(60_000)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
         })
 
-        test('клієнт відповів — пізніша пауза менеджера без нових слів не озброює', () => {
+        test('клієнт відповів — пізніша пауза співрозмовника без нових слів не озброює', () => {
             const { watchdog, time } = make()
-            watchdog.onManagerSpeaking(true)
-            watchdog.onManagerWords()
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(true)
+            watchdog.onUserWords()
+            watchdog.onUserSpeaking(false)
             watchdog.onAgentSpeaking(true)
             watchdog.onAgentActivity()
             watchdog.onAgentSpeaking(false)
-            watchdog.onManagerSpeaking(true)
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(true)
+            watchdog.onUserSpeaking(false)
             time.advance(60_000)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
         })
@@ -277,7 +277,7 @@ describe('ResponseWatchdog', () => {
         test('слова під час мовлення клієнта не озброюють після його репліки', () => {
             const { watchdog, time } = make()
             watchdog.onAgentSpeaking(true)
-            watchdog.onManagerWords()
+            watchdog.onUserWords()
             watchdog.onAgentSpeaking(false)
             time.advance(60_000)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
@@ -286,19 +286,19 @@ describe('ResponseWatchdog', () => {
         test('на паузі слова ігноруються', () => {
             const { watchdog, time } = make()
             watchdog.setPaused(true)
-            watchdog.onManagerWords()
+            watchdog.onUserWords()
             watchdog.setPaused(false)
-            watchdog.onManagerSpeaking(false)
+            watchdog.onUserSpeaking(false)
             time.advance(60_000)
             expect(watchdog.check()).toEqual({ kind: 'ok' })
         })
 
         test('після nudge повторні слова того ж ходу не скидають очікування — fatal настає', () => {
             const { watchdog, time } = make()
-            watchdog.onManagerWords()
+            watchdog.onUserWords()
             time.advance(DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
             expect(watchdog.check()).toEqual({ kind: 'nudge' })
-            watchdog.onManagerWords()
+            watchdog.onUserWords()
             time.advance(DEFAULT_RESPONSE_WATCHDOG.fatalAfterMs - DEFAULT_RESPONSE_WATCHDOG.nudgeAfterMs)
             expect(watchdog.check()).toEqual({ kind: 'fatal' })
         })

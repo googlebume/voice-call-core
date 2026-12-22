@@ -3,14 +3,14 @@ import { reportSessionStarted } from './call-runtime.js'
 import type { WorkerConfig } from './config.js'
 import type { Publisher } from './publisher.js'
 
-const config = { voiceOrchUrl: 'http://voice-orch.test', internalToken: 'x'.repeat(32) } as WorkerConfig
+const config = { coreUrl: 'http://voice-orch.test', internalToken: 'x'.repeat(32) } as WorkerConfig
 const originalFetch = globalThis.fetch
 
 afterEach(() => {
     globalThis.fetch = originalFetch
 })
 
-function orchestrator(statuses: Array<number | 'network'>): { bodies: Array<{ event: string; occurred_at: string }> } {
+function server(statuses: Array<number | 'network'>): { bodies: Array<{ event: string; occurred_at: string }> } {
     const seen = { bodies: [] as Array<{ event: string; occurred_at: string }> }
     let call = 0
     globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
@@ -45,7 +45,7 @@ async function settle(): Promise<void> {
 
 describe('reportSessionStarted', () => {
     test('a delivered started is sent once', async () => {
-        const seen = orchestrator([204])
+        const seen = server([204])
         const media = publisher()
 
         await reportSessionStarted(config, 'session-1', media.publisher, {
@@ -59,7 +59,7 @@ describe('reportSessionStarted', () => {
     })
 
     test('a lost started is retried in the background with the original timestamp', async () => {
-        const seen = orchestrator(['network', 503, 204])
+        const seen = server(['network', 503, 204])
         const media = publisher()
         const slept: number[] = []
 
@@ -79,7 +79,7 @@ describe('reportSessionStarted', () => {
     })
 
     test('the media clock starts without waiting for the retries', async () => {
-        orchestrator(['network'])
+        server(['network'])
         const media = publisher()
         let releaseSleep: () => void = () => undefined
 
@@ -98,7 +98,7 @@ describe('reportSessionStarted', () => {
     })
 
     test('a rejected started is not retried', async () => {
-        const seen = orchestrator([422])
+        const seen = server([422])
 
         await reportSessionStarted(config, 'session-1', publisher().publisher, {
             shouldContinue: () => true,
@@ -110,7 +110,7 @@ describe('reportSessionStarted', () => {
     })
 
     test('stops once the call ended, was detached or paused', async () => {
-        const seen = orchestrator([503])
+        const seen = server([503])
         let live = true
 
         await reportSessionStarted(config, 'session-1', publisher().publisher, {
@@ -126,7 +126,7 @@ describe('reportSessionStarted', () => {
     })
 
     test('gives up after the last retry', async () => {
-        const seen = orchestrator([503])
+        const seen = server([503])
 
         await reportSessionStarted(config, 'session-1', publisher().publisher, {
             shouldContinue: () => true,

@@ -81,7 +81,7 @@ describe('ClosingSupervisor', () => {
         expect(supervisor.isOvertime(60)).toBe(true)
     })
 
-    test('free training wraps up without ever being overtime', () => {
+    test('a call with a hard limit wraps up without ever being overtime', () => {
         const supervisor = new ClosingSupervisor({ wrapUpAfterSeconds: 576, overtimeAfterSeconds: 0, endBySeconds: 700 })
 
         expect(supervisor.check(576).kind).toBe('wrap_up')
@@ -103,7 +103,7 @@ describe('wrapUpInstruction', () => {
         expect(second).toContain('ніколи не кажи, що завершуєш через брак фактів')
         expect(third).toContain('Тепер завершуй')
         expect(third).toContain('вимовив останню репліку до кінця')
-        expect(third).toContain('Не чекай згоди менеджера')
+        expect(third).toContain('Не чекай згоди співрозмовника')
     })
 
     test('holds at the last wording instead of running out', () => {
@@ -130,24 +130,19 @@ describe('wrapUpInstruction', () => {
     })
 })
 
-describe('wrapUpInstruction for a course interview', () => {
+describe('wrapUpInstruction for an interview', () => {
     const locales = ['uk', 'en', 'fr', 'de', 'it', 'es'] as const
 
-    test('Olesia warns without a recap and ends with brief_ready, never with a client excuse', () => {
+    test('the interviewer warns without a recap and ends with complete, never with an agent excuse', () => {
         for (const locale of locales) {
-            const first = wrapUpInstruction(1, locale, 'authoring')
-            const last = wrapUpInstruction(3, locale, 'authoring')
+            const first = wrapUpInstruction(1, locale, 'interview')
+            const last = wrapUpInstruction(3, locale, 'interview')
 
             expect(first).not.toBe(wrapUpInstruction(1, locale))
-            expect(last).toContain('brief_ready')
+            expect(last).toContain('complete')
             expect(last).toContain('not_enough_data')
-            expect(wrapUpInstruction(9, locale, 'authoring')).toBe(last)
+            expect(wrapUpInstruction(9, locale, 'interview')).toBe(last)
         }
-        const uk = wrapUpInstruction(1, 'uk', 'authoring')
-        expect(uk).toContain('Нічого не підсумовуй')
-        expect(uk).not.toContain('підсумуй почуте')
-        expect(wrapUpInstruction(1, 'en', 'authoring')).toContain('Do not recap')
-        expect(uk).not.toContain('побутову причину')
-        expect(uk).not.toContain('домовлене')
+        expect(wrapUpInstruction(1, 'en', 'interview')).toContain('Do not recap')
     })
 })

@@ -1,11 +1,12 @@
-export const VOICE_TOPIC_TRANSCRIPT = 'trainer.transcript'
-export const VOICE_TOPIC_STATE = 'trainer.state'
-export const VOICE_TOPIC_CONTROL = 'trainer.control'
-export const VOICE_TOPIC_BROWSER_READY = 'trainer.browser-ready'
+export const VOICE_TOPIC_TRANSCRIPT = 'voice.transcript'
+export const VOICE_TOPIC_STATE = 'voice.state'
+export const VOICE_TOPIC_CONTROL = 'voice.control'
+export const VOICE_TOPIC_BROWSER_READY = 'voice.browser-ready'
 
-export type VoiceTurnSpeaker = 'manager' | 'client'
+export type VoiceTurnSpeaker = 'user' | 'agent'
 export type VoiceEndReason = 'user_hangup' | 'agent_hangup' | 'timeout' | 'error'
-export type VoiceSessionOutcome = '' | 'deal' | 'refusal' | 'timeout' | 'brief_ready' | 'not_enough_data'
+/** Empty, a default outcome of the profile, or one the host defined for the session. */
+export type VoiceSessionOutcome = string
 export type VoiceAgentActivity = 'connecting' | 'listening' | 'thinking' | 'speaking'
 export type VoiceUserActivity = 'silent' | 'speaking'
 export type VoiceControlAction = 'pause' | 'resume' | 'end'

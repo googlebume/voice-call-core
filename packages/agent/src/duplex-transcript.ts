@@ -2,11 +2,11 @@ import type { VoiceTurnSpeaker } from './contracts.js'
 
 /**
  * Transcript assembly for a full-duplex model (GPT-Live). Its transcripts arrive in fragments, the
- * manager's well after the words were said, and its reply often starts before the manager's turn
+ * user's well after the words were said, and its reply often starts before the user's turn
  * is transcribed at all - turns built from arrival order are cut mid-sentence and land out of
  * order. Every fragment of both speakers is stamped with its place on one session timeline, so
  * turns are cut on real pauses in that timeline and numbered in the order they were spoken. The
- * timeline is tied to the recording by the client's replies, whose audible start the call measures
+ * timeline is tied to the recording by the agent's replies, whose audible start the call measures
  * exactly. Text is shown live as it arrives; numbers still pending are swapped when an earlier
  * turn turns up.
  */
@@ -95,12 +95,12 @@ export class DuplexTranscript {
     }
 
     /**
-     * The client's audio began playing - a moment the call measures exactly. Paired with the
+     * The agent's audio began playing - a moment the call measures exactly. Paired with the
      * timeline position of the same reply, it ties the model's timeline to the wall clock.
      */
-    onClientSpeechStart(): void {
+    onAgentSpeechStart(): void {
         const now = this.options.now()
-        const opened = this.open.get('client')
+        const opened = this.open.get('agent')
         if (
             opened !== undefined &&
             !opened.calibrated &&
@@ -160,7 +160,7 @@ export class DuplexTranscript {
         this.open.set(speaker, segment)
         const speechStart = this.unmatchedSpeechStartWallMs
         if (
-            speaker === 'client' &&
+            speaker === 'agent' &&
             speechStart !== null &&
             now - speechStart <= this.options.calibrationWindowMs
         ) {

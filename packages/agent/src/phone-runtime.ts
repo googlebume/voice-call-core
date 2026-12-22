@@ -11,7 +11,7 @@ import {
     type ActiveCallWait,
 } from './phone.js'
 import type { ParticipantLike } from './presence.js'
-import { reportEventWithRetry, type SessionChannel } from './session-config.js'
+import { reportEventWithRetry, type CallDirection, type SessionChannel } from './session-config.js'
 
 export const AGENT_READY_REPORT_BACKOFF_MS = [250, 500, 1_000, 2_000] as const
 
@@ -22,6 +22,8 @@ export interface PhoneCallStartOptions {
     postAgentReady: () => Promise<void>
     onShutdown: (callback: () => void) => void
     onActive?: () => void
+    /** Set for an incoming call: its caller may hang up before the answer, a callee cannot. */
+    inbound?: boolean
     settleMs?: number
     sleep?: (ms: number) => Promise<void>
 }
@@ -53,26 +55,42 @@ export async function awaitPhoneCallStart(options: PhoneCallStartOptions): Promi
     }
     const onAttributes = (_changed: Record<string, string>, participant: ParticipantLike): void => {
         waiter.onParticipant(participant)
+        if (options.inbound === true && isCalleeParticipant(participant, options.channel) && isCallEnded(participant)) {
+            close('caller_left')
+        }
+    }
+    const onParticipantLeft = (participant: ParticipantLike): void => {
+        if (options.inbound === true && isCalleeParticipant(participant, options.channel)) {
+            close('caller_left')
+        }
     }
     const onDisconnected = (): void => {
         close('room_closed')
     }
+    options.room.on(RoomEvent.ParticipantDisconnected, onParticipantLeft)
     options.room.on(RoomEvent.ParticipantConnected, onParticipant)
     options.room.on(RoomEvent.ParticipantAttributesChanged, onAttributes)
     options.room.on(RoomEvent.Disconnected, onDisconnected)
-    for (const participant of options.room.remoteParticipants.values()) {
+    const present = [...options.room.remoteParticipants.values()]
+    for (const participant of present) {
         waiter.onParticipant(participant)
+    }
+    // The server took the call because the caller was here; gone by now means they hung up.
+    if (options.inbound === true && !present.some((participant) => isCalleeParticipant(participant, options.channel))) {
+        close('caller_left')
     }
     await options.postAgentReady()
     const result = await waiter.result
     options.room.off(RoomEvent.ParticipantConnected, onParticipant)
     options.room.off(RoomEvent.ParticipantAttributesChanged, onAttributes)
     if (result !== 'active') {
+        options.room.off(RoomEvent.ParticipantDisconnected, onParticipantLeft)
         options.room.off(RoomEvent.Disconnected, onDisconnected)
         return result
     }
     options.onActive?.()
     await (options.sleep ?? defaultSleep)(options.settleMs ?? PHONE_LINE_SETTLE_MS)
+    options.room.off(RoomEvent.ParticipantDisconnected, onParticipantLeft)
     options.room.off(RoomEvent.Disconnected, onDisconnected)
     return closedBy ?? 'active'
 }
@@ -82,14 +100,17 @@ interface StartPhoneCallOptions {
     config: WorkerConfig
     sessionId: string
     channel: SessionChannel
+    direction?: CallDirection
     onActive?: () => void
 }
 
 export async function startPhoneCallOrStop(options: StartPhoneCallOptions): Promise<boolean> {
     const { ctx, config, sessionId, channel } = options
+    const inbound = options.direction === 'inbound'
     const result = await awaitPhoneCallStart({
         room: ctx.room,
         channel,
+        inbound,
         ...(options.onActive === undefined ? {} : { onActive: options.onActive }),
         connect: () => ctx.connect(),
         postAgentReady: async (): Promise<void> => {
@@ -118,7 +139,16 @@ export async function startPhoneCallOrStop(options: StartPhoneCallOptions): Prom
         channel,
         reason: result,
     })
-    if (result === 'room_closed') {
+    if (inbound) {
+        // Nobody on the server watches a ringing call, so its end is reported from here.
+        await reportEventWithRetry(
+            config,
+            sessionId,
+            { event: 'ended', occurred_at: new Date().toISOString(), end_reason: 'user_hangup' },
+            { backoffMs: AGENT_READY_REPORT_BACKOFF_MS },
+        )
+    }
+    if (result === 'room_closed' || result === 'caller_left') {
         ctx.shutdown('call_not_active')
     }
     return false

@@ -2,19 +2,19 @@ import { voice } from '@livekit/agents'
 import { describe, expect, test } from 'bun:test'
 import type { WorkerConfig } from './config.js'
 import type { EndCallOutcome } from './end-marker.js'
-import { outcomeForMode } from './end-marker.js'
-import type { SessionMode } from './session-config.js'
+import { outcomeForProfile } from './end-marker.js'
+import type { SessionProfile } from './session-config.js'
 import { createSessionTools } from './session-tools.js'
 
 const workerConfig = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'x'.repeat(32),
 } as WorkerConfig
 
-function toolsFor(mode: SessionMode, kbLookupEnabled: boolean, ended: EndCallOutcome[] = []): ReturnType<typeof createSessionTools> {
+function toolsFor(profile: SessionProfile, kbLookupEnabled: boolean, ended: EndCallOutcome[] = []): ReturnType<typeof createSessionTools> {
     return createSessionTools({
         config: workerConfig,
-        sessionConfig: { sessionId: 's1', locale: 'uk', mode, kbLookupEnabled, kbLookupMaxCalls: 3 },
+        sessionConfig: { sessionId: 's1', locale: 'uk', profile, kbLookupEnabled, kbLookupMaxCalls: 3 },
         onEndCall: (outcome) => {
             ended.push(outcome)
             return 'committed'
@@ -37,41 +37,41 @@ function toolCallContext(): Parameters<ReturnType<typeof createSessionTools>[str
 
 describe('createSessionTools', () => {
     test('an interview with knowledge bases gets end_call and lookup_docs', () => {
-        expect(Object.keys(toolsFor('authoring', true)).sort()).toEqual(['end_call', 'lookup_docs'])
+        expect(Object.keys(toolsFor('interview', true)).sort()).toEqual(['end_call', 'lookup_docs'])
     })
 
     test('an interview without knowledge bases gets end_call only', () => {
-        expect(Object.keys(toolsFor('authoring', false))).toEqual(['end_call'])
+        expect(Object.keys(toolsFor('interview', false))).toEqual(['end_call'])
     })
 
-    test('every course voice session lets the client end the call', () => {
-        for (const mode of ['free', 'training', 'exam'] as const) {
-            expect(Object.keys(toolsFor(mode, false))).toContain('end_call')
+    test('every session lets the agent end the call', () => {
+        for (const profile of ['counterpart', 'counterpart', 'counterpart'] as const) {
+            expect(Object.keys(toolsFor(profile, false))).toContain('end_call')
         }
     })
 
-    test('a training client that ends with a deal ends the session with that outcome', async () => {
+    test('a counterpart agent that ends with a deal ends the session with that outcome', async () => {
         const ended: EndCallOutcome[] = []
-        const tools = toolsFor('training', false, ended)
+        const tools = toolsFor('counterpart', false, ended)
         const endCall = tools['end_call']
         if (endCall === undefined) {
             throw new Error('end_call is missing')
         }
 
-        await expect(endCall.execute({ outcome: 'deal' }, toolCallContext())).rejects.toBeInstanceOf(voice.StopResponse)
-        expect(ended).toEqual(['deal'])
-        expect(outcomeForMode('deal', 'training')).toBe('deal')
+        await expect(endCall.execute({ outcome: 'success' }, toolCallContext())).rejects.toBeInstanceOf(voice.StopResponse)
+        expect(ended).toEqual(['success'])
+        expect(outcomeForProfile('success', 'counterpart')).toBe('success')
     })
 
-    test('an interview ends with brief_ready', async () => {
+    test('an interview ends with complete', async () => {
         const ended: EndCallOutcome[] = []
-        const endCall = toolsFor('authoring', false, ended)['end_call']
+        const endCall = toolsFor('interview', false, ended)['end_call']
         if (endCall === undefined) {
             throw new Error('end_call is missing')
         }
 
-        await expect(endCall.execute({ outcome: 'brief_ready' }, toolCallContext())).rejects.toBeInstanceOf(voice.StopResponse)
-        expect(ended).toEqual(['brief_ready'])
-        expect(outcomeForMode('brief_ready', 'authoring')).toBe('brief_ready')
+        await expect(endCall.execute({ outcome: 'complete' }, toolCallContext())).rejects.toBeInstanceOf(voice.StopResponse)
+        expect(ended).toEqual(['complete'])
+        expect(outcomeForProfile('complete', 'interview')).toBe('complete')
     })
 })

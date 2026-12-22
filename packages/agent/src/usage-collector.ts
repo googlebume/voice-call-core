@@ -2,7 +2,7 @@ import type { metrics } from '@livekit/agents'
 import { log } from './logger.js'
 
 /**
- * Шість непересічних лічильників realtime-розмови (README §3.2).
+ * Шість непересічних лічильників realtime-розмови.
  * Сума будь-якої пари ніколи не описує ті самі токени двічі.
  */
 export interface RealtimeUsage {
@@ -19,7 +19,7 @@ export interface RealtimeUsage {
  *
  * Фолбек без `cachedTokensDetails` при `cachedTokens > 0`: увесь кеш вважається
  * текстовим. Текстовий кеш дорожчий за аудіо в усіх провайдерів, тож помилка не
- * занижує рахунок (README §3.2).
+ * занижує рахунок.
  *
  * `inputTokens` (загальна сума) більше не надсилається. Якщо
  * `textTokens + audioTokens < inputTokens`, різниця губиться — лог `debug`.

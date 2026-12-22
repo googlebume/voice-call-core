@@ -1,8 +1,9 @@
 import { EndSensitivity, StartSensitivity } from '@google/genai'
 import * as openai from '@livekit/agents-plugin-openai'
-import * as google from '@livekit/agents-plugin-google'
+import * as google from '#google-plugin'
 import { voice } from '@livekit/agents'
 import { buildAgentInstructions, buildTimingGuidance } from './agent-instructions.js'
+import { endCallOutcomesFor } from './end-marker.js'
 import type { DuplexDelta } from './duplex-transcript.js'
 import type { VoiceTurnSpeaker } from './contracts.js'
 import type { AgentSessionConfig } from './session-config.js'
@@ -15,22 +16,23 @@ import {
     openAIRealtimeCapabilities,
 } from './realtime-capabilities.js'
 import { log } from './logger.js'
+import { resolvePrompt } from './prompts.js'
+import { realtimeProviderFactory, type RealtimeProvider } from './providers.js'
 
-export type RealtimeProvider = 'openai' | 'gemini'
 
 export function supportsContextOnlyInstructions(provider: RealtimeProvider): boolean {
     return provider !== 'gemini'
 }
 
 export interface RealtimeModelHandle {
-    llm: openai.realtime.RealtimeModel | google.realtime.RealtimeModel | TrackedGPTLiveModel
+    llm: NonNullable<voice.AgentSessionOptions['llm']>
     provider: RealtimeProvider
     model: string
     canGenerateReply: boolean
     /** Whether the input transcription is held to the session language. */
     pinsInputLanguage: boolean
     sendRealtimeText: (text: string) => boolean
-    /** Stops the model from hearing the manager while the call is paused. Only a full-duplex
+    /** Stops the model from hearing the user while the call is paused. Only a full-duplex
      * model needs it: it keeps listening and decides on its own when to speak. */
     setInputMuted: (muted: boolean) => void
     /** Timed transcript of a full-duplex model; `null` for every other model. */
@@ -38,6 +40,8 @@ export interface RealtimeModelHandle {
     /** Hands a full-duplex model a stage direction to act on in its own time; `null` elsewhere.
      * Returns false when there is no live session to take it yet. */
     sendCommentary: ((text: string) => boolean) | null
+    /** Extra session options of a custom provider: STT, TTS and VAD of a cascaded pipeline. */
+    sessionOptions?: Partial<voice.AgentSessionOptions>
 }
 
 export interface TranscriptTimingListener {
@@ -65,7 +69,7 @@ export class TrackedGPTLiveModel extends openai.realtime.GPTLiveModel {
             if (event.type !== 'session.input_transcript.delta' && event.type !== 'session.output_transcript.delta') {
                 return
             }
-            const speaker: VoiceTurnSpeaker = event.type === 'session.input_transcript.delta' ? 'manager' : 'client'
+            const speaker: VoiceTurnSpeaker = event.type === 'session.input_transcript.delta' ? 'user' : 'agent'
             const delta = { text: event.delta ?? '', startMs: event.start_ms ?? null, endMs: event.end_ms ?? null }
             log.debug('gpt-live transcript timing', {
                 speaker,
@@ -101,25 +105,31 @@ function gptLiveReasoningEffort(value: string): GptLiveReasoningEffort | undefin
     return GPT_LIVE_REASONING_EFFORTS.find((effort) => effort === value)
 }
 
-// The voice persona never reaches GPT-Live's backend model, yet that model is the one that calls
-// end_call and lookup_docs. It decides from the conversation, so it needs the call's ground rules.
-export const GPT_LIVE_BACKEND_INSTRUCTIONS =
-    'You are the backend of a voice sales-training call. The voice plays a prospective client; ' +
-    'the human on the line is a sales manager practising. You never speak to the manager. ' +
-    'Call end_call when one of these has happened: the manager has been seriously rude or ' +
-    'insulting (outcome refusal); the manager has stayed silent or unresponsive for a long time ' +
-    '(outcome refusal); both sides have agreed to end the conversation (outcome deal if they ' +
-    'agreed on a next step, otherwise timeout); or the client has said a complete goodbye (the ' +
-    'outcome that goodbye expresses). Otherwise the call goes on: an objection, a weak pitch or ' +
-    'a mildly sharp remark are not reasons to end it. Call ' +
-    'lookup_docs only when the manager mentions a document, number or condition the client ' +
-    'lacks, with one short query about a single fact. When no tool is needed, do nothing.'
-
-const GPT_LIVE_COURSE_INTERVIEW_BACKEND_INSTRUCTIONS =
-    'You are the silent backend of a course interview. Follow the conversation in any of its supported languages. ' +
-    'Call end_call with brief_ready once the administrator confirms or adds to the interviewer’s summary and the interviewer says goodbye. ' +
-    'Use not_enough_data if the interview ends without enough information to compose the brief. ' +
-    'When no tool is needed, do nothing.'
+// The voice persona never reaches GPT-Live's backend model, yet that model is the one that calls the
+// tools. It decides from the conversation, so it needs the call's ground rules.
+function liveBackendInstructions(cfg: AgentSessionConfig): string {
+    const outcomes = endCallOutcomesFor(cfg.profile, cfg.outcomes)
+        .map((outcome) => (outcome.description === '' ? outcome.id : `${outcome.id} (${outcome.description})`))
+        .join('; ')
+    const rules =
+        cfg.profile === 'interview'
+            ? 'You are the silent backend of an interview call. Follow the conversation in any language. ' +
+              'Call end_call once the interviewer has thanked the person and said goodbye.'
+            : 'You are the backend of a voice call and never speak to the person on the line. Call end_call ' +
+              'when one of these has happened: the person has been seriously rude or insulting; the person has ' +
+              'stayed silent or unresponsive for a long time; both sides have agreed to end the conversation; or ' +
+              'the voice has said a complete goodbye. Otherwise the call goes on: an objection, a weak argument or ' +
+              'a mildly sharp remark are not reasons to end it.'
+    const lookup = cfg.kbLookupEnabled
+        ? ' Call lookup_docs only when the person mentions a document, number or condition the voice lacks, ' +
+          'with one short query about a single fact.'
+        : ''
+    return resolvePrompt(
+        'liveBackend',
+        `${rules} Outcomes: ${outcomes}.${lookup} When no tool is needed, do nothing.`,
+        { profile: cfg.profile, locale: cfg.locale },
+    )
+}
 
 // GPT-Live accepts at most 8192 rendered tokens of instructions and history at startup.
 // Cyrillic prompts run at roughly three characters per token, so the estimate warns early.
@@ -139,11 +149,16 @@ export function createRealtimeSession(
     const timingGuidance =
         !supportsContextOnlyInstructions(sessionConfig.provider) &&
         sessionConfig.overtimeAfterSeconds <= 0
-            ? buildTimingGuidance(sessionConfig.durationLimitSeconds ?? 0, sessionConfig.mode)
+            ? buildTimingGuidance(
+                  sessionConfig.durationLimitSeconds ?? 0,
+                  sessionConfig.profile,
+                  sessionConfig.locale,
+              )
             : ''
     const baseInstructions = buildAgentInstructions(sessionConfig.systemPrompt, {
         documentLookup: sessionConfig.kbLookupEnabled,
-        mode: sessionConfig.mode,
+        profile: sessionConfig.profile,
+        locale: sessionConfig.locale,
     })
     const instructions =
         timingGuidance === '' ? baseInstructions : `${baseInstructions}\n\n${timingGuidance}`
@@ -160,6 +175,7 @@ export function createRealtimeSession(
         ...(realtime.provider === 'gemini'
             ? { forwardAudioIdleTimeout: GEMINI_AUDIO_FORWARD_IDLE_TIMEOUT_MS }
             : {}),
+        ...realtime.sessionOptions,
     })
     return { instructions, realtime, session }
 }
@@ -206,6 +222,23 @@ export function createRealtimeModel(
     cfg: AgentSessionConfig,
     worker: WorkerConfig,
 ): RealtimeModelHandle {
+    const custom = realtimeProviderFactory(cfg.provider)
+    if (custom !== undefined) {
+        const { llm, sessionOptions, handle } = custom(cfg, worker)
+        return {
+            canGenerateReply: true,
+            pinsInputLanguage: false,
+            sendRealtimeText: (): boolean => false,
+            setInputMuted: (): void => undefined,
+            duplexTimeline: null,
+            sendCommentary: null,
+            ...(sessionOptions === undefined ? {} : { sessionOptions }),
+            ...handle,
+            llm,
+            provider: cfg.provider,
+            model: cfg.realtimeModel,
+        }
+    }
     if (cfg.provider === 'openai' && isGptLiveModel(cfg.realtimeModel)) {
         return createGptLiveModel(cfg)
     }
@@ -247,7 +280,7 @@ export function createRealtimeModel(
             // Gemini's own detector is materially better at streaming transcription than a
             // local VAD, especially across quiet Ukrainian syllables. Its activity must
             // retain the default interruption behaviour: if a server endpoint is premature
-            // and the manager keeps talking, Gemini has to cancel that reply and accept the
+            // and the user keeps talking, Gemini has to cancel that reply and accept the
             // continuing speech instead of getting stuck in a text-only generation.
             realtimeInputConfig: {
                 automaticActivityDetection: {
@@ -291,9 +324,9 @@ export function createRealtimeModel(
         speed: cfg.speed,
         inputAudioTranscription: cfg.followSpokenLanguage
             ? { model: cfg.transcribeModel }
-            : buildInputAudioTranscription(cfg.locale, cfg.transcribeModel),
-        // Гарнітура/мікрофон ноутбука: пригнічений фоновий шум - менше приводів для
-        // галюцинацій STT у паузах.
+            : buildInputAudioTranscription(cfg.locale, cfg.transcribeModel, cfg.profile),
+        // Headset or laptop microphone: with background noise suppressed the recognizer has
+        // less to hallucinate from in the pauses.
         inputAudioNoiseReduction: { type: 'near_field' },
         turnDetection: {
             type: 'server_vad',
@@ -330,9 +363,7 @@ function createGptLiveModel(cfg: AgentSessionConfig): RealtimeModelHandle {
         model: cfg.realtimeModel,
         voice: cfg.realtimeVoice,
         responsesOptions: {
-            instructions: cfg.followSpokenLanguage
-                ? GPT_LIVE_COURSE_INTERVIEW_BACKEND_INSTRUCTIONS
-                : GPT_LIVE_BACKEND_INSTRUCTIONS,
+            instructions: liveBackendInstructions(cfg),
             ...(cfg.liveBackendModel === '' ? {} : { model: cfg.liveBackendModel }),
             ...(effort === undefined ? {} : { reasoning: { effort } }),
         },

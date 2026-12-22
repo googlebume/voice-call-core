@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { ManagerSilenceWatch, managerSilenceEnd, managerSilencePrompt } from './manager-silence.js'
-import { ManagerSilenceRunner } from './manager-silence-runtime.js'
+import { UserSilenceWatch, userSilenceEnd, userSilencePrompt } from './user-silence.js'
+import { UserSilenceRunner } from './user-silence-runtime.js'
 import type { PromptedSpeech } from './speech-prompt.js'
 
 interface FakeSpeech extends PromptedSpeech {
@@ -15,8 +15,8 @@ function harness(maxPrompts = 2) {
     let hangupCommitted = false
     const spoken: FakeSpeech[] = []
     let ended = 0
-    const watch = new ManagerSilenceWatch({ silenceMs: 7_000, maxPrompts, now: () => now })
-    const runner = new ManagerSilenceRunner({
+    const watch = new UserSilenceWatch({ silenceMs: 7_000, maxPrompts, now: () => now })
+    const runner = new UserSilenceRunner({
         watch,
         locale: 'uk',
         sessionId: 's1',
@@ -77,23 +77,23 @@ async function flush(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-describe('ManagerSilenceRunner', () => {
+describe('UserSilenceRunner', () => {
     test('поза паузою нагадує, а після всіх нагадувань завершує дзвінок', async () => {
         const h = harness()
         h.watch.armAfterAgentTurn()
         h.advance(7_000)
         const first = h.runner.tick()
-        expect(h.spoken[0]?.instruction).toBe(managerSilencePrompt('uk', 1))
+        expect(h.spoken[0]?.instruction).toBe(userSilencePrompt('uk', 1))
         h.spoken[0]?.finish()
         await first
         h.advance(7_000)
         const second = h.runner.tick()
-        expect(h.spoken[1]?.instruction).toBe(managerSilencePrompt('uk', 2))
+        expect(h.spoken[1]?.instruction).toBe(userSilencePrompt('uk', 2))
         h.spoken[1]?.finish()
         await second
         h.advance(7_000)
         const last = h.runner.tick()
-        expect(h.spoken[2]?.instruction).toBe(managerSilenceEnd('uk'))
+        expect(h.spoken[2]?.instruction).toBe(userSilenceEnd('uk'))
         h.spoken[2]?.finish()
         await last
         expect(h.ended).toBe(1)
@@ -121,7 +121,7 @@ describe('ManagerSilenceRunner', () => {
         h.advance(1_000)
         void h.runner.tick()
         expect(h.spoken).toHaveLength(1)
-        expect(h.spoken[0]?.instruction).toBe(managerSilencePrompt('uk', 1))
+        expect(h.spoken[0]?.instruction).toBe(userSilencePrompt('uk', 1))
     })
 
     test('пауза посеред нагадування обриває його, наступне - лише через повний інтервал після resume', async () => {
@@ -141,7 +141,7 @@ describe('ManagerSilenceRunner', () => {
         h.advance(1_000)
         void h.runner.tick()
         expect(h.spoken).toHaveLength(2)
-        expect(h.spoken[1]?.instruction).toBe(managerSilencePrompt('uk', 2))
+        expect(h.spoken[1]?.instruction).toBe(userSilencePrompt('uk', 2))
     })
 
     test('пауза під час прощальної репліки мовчання не кладе слухавку', async () => {
@@ -155,7 +155,7 @@ describe('ManagerSilenceRunner', () => {
         }
         h.advance(7_000)
         const farewell = h.runner.tick()
-        expect(h.spoken[2]?.instruction).toBe(managerSilenceEnd('uk'))
+        expect(h.spoken[2]?.instruction).toBe(userSilenceEnd('uk'))
         h.pause()
         await farewell
         await flush()
@@ -183,13 +183,13 @@ describe('ManagerSilenceRunner', () => {
         expect(h.spoken).toHaveLength(3)
         h.advance(1_000)
         const reminder = h.runner.tick()
-        expect(h.spoken[3]?.instruction).toBe(managerSilencePrompt('uk', 2))
+        expect(h.spoken[3]?.instruction).toBe(userSilencePrompt('uk', 2))
         h.spoken[3]?.finish()
         await reminder
         expect(h.ended).toBe(0)
         h.advance(7_000)
         const end = h.runner.tick()
-        expect(h.spoken[4]?.instruction).toBe(managerSilenceEnd('uk'))
+        expect(h.spoken[4]?.instruction).toBe(userSilenceEnd('uk'))
         h.spoken[4]?.finish()
         await end
         expect(h.ended).toBe(1)

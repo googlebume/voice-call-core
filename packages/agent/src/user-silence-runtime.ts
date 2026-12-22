@@ -1,11 +1,13 @@
 import type { AgentLocale } from './locale.js'
+import type { SessionProfile } from './prompts.js'
 import { log } from './logger.js'
-import { managerSilenceEnd, managerSilencePrompt, type ManagerSilenceWatch } from './manager-silence.js'
+import { userSilenceEnd, userSilencePrompt, type UserSilenceWatch } from './user-silence.js'
 import type { PromptedSpeech } from './speech-prompt.js'
 
-interface ManagerSilenceRunnerOptions {
-    watch: ManagerSilenceWatch
+interface UserSilenceRunnerOptions {
+    watch: UserSilenceWatch
     locale: AgentLocale
+    profile?: SessionProfile
     sessionId: string
     isBlocked: () => boolean
     promptSpeech: (instruction: string) => PromptedSpeech
@@ -13,13 +15,13 @@ interface ManagerSilenceRunnerOptions {
     endCall: () => void
 }
 
-export class ManagerSilenceRunner {
-    private readonly options: ManagerSilenceRunnerOptions
+export class UserSilenceRunner {
+    private readonly options: UserSilenceRunnerOptions
     private inFlight = false
     private handle: PromptedSpeech | null = null
     private cancelled = false
 
-    constructor(options: ManagerSilenceRunnerOptions) {
+    constructor(options: UserSilenceRunnerOptions) {
         this.options = options
     }
 
@@ -37,21 +39,21 @@ export class ManagerSilenceRunner {
         this.cancelled = false
         try {
             if (decision.kind === 'prompt') {
-                log.info('manager silence prompt', { session_id: sessionId, attempt: decision.attempt })
-                const handle = this.options.promptSpeech(managerSilencePrompt(locale, decision.attempt))
+                log.info('user silence prompt', { session_id: sessionId, attempt: decision.attempt })
+                const handle = this.options.promptSpeech(userSilencePrompt(locale, decision.attempt, this.options.profile))
                 this.handle = handle
                 await handle.waitForPlayout().catch(() => undefined)
                 return
             }
-            log.info('manager silence end', { session_id: sessionId, attempts: watch.attempts })
-            const handle = this.options.promptSpeech(managerSilenceEnd(locale))
+            log.info('user silence end', { session_id: sessionId, attempts: watch.attempts })
+            const handle = this.options.promptSpeech(userSilenceEnd(locale, this.options.profile))
             this.handle = handle
             await handle.waitForPlayout().catch(() => undefined)
             if (!this.options.isHangupCommitted() && !this.cancelled) {
                 this.options.endCall()
             }
         } catch (err: unknown) {
-            log.warn('manager silence reply generation failed', {
+            log.warn('user silence reply generation failed', {
                 session_id: sessionId,
                 error: err instanceof Error ? err.message : String(err),
             })
@@ -70,7 +72,7 @@ export class ManagerSilenceRunner {
         try {
             this.handle.interrupt()
         } catch (err: unknown) {
-            log.warn('manager silence prompt could not be interrupted', {
+            log.warn('user silence prompt could not be interrupted', {
                 session_id: this.options.sessionId,
                 error: err instanceof Error ? err.message : String(err),
             })

@@ -1,3 +1,4 @@
+import { resolvePrompt, type SessionProfile } from './prompts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log } from './logger.js'
 import type { AgentSessionConfig } from './session-config.js'
@@ -5,11 +6,11 @@ import type { PromptedSpeech } from './speech-prompt.js'
 import type { TurnTracker } from './turn-tracker.js'
 
 /**
- * Менеджер зник посеред розмови і повернувся. Жива людина на тому кінці дроту не вдала б, що
+ * Співрозмовник зник посеред розмови і повернувся. Жива людина на тому кінці дроту не вдала б, що
  * нічого не сталося: вона перепитала б, зробила зауваження або нагадала, що в неї мало часу.
  *
  * Тут немає готових реплік - і не має бути. Три завчені фрази, які ротуються, розкриваються
- * на другому ж поверненні і читаються як автовідповідач. Замість тексту клієнт отримує рамку
+ * на другому ж поверненні і читаються як автовідповідач. Замість тексту агент отримує рамку
  * поведінки: факт, завдання, градус і заборони, - а слова щоразу добирає сам. Рамок на кожен
  * градус кілька, і вибираються вони випадково: два повернення поспіль з однаковим тоном не
  * мають дати однакову інструкцію.
@@ -19,7 +20,7 @@ export type ResumeTone = 'mild' | 'annoyed' | 'pressed'
 
 const ANNOYED_AFTER_SECONDS = 60
 const PRESSED_AFTER_SECONDS = 180
-/** Нижче цього часу до кінця розмови клієнт прямо каже, що часу майже не лишилось. */
+/** Нижче цього часу до кінця розмови агент прямо каже, що часу майже не лишилось. */
 const SHORT_ON_TIME_SECONDS = 120
 
 export interface ResumeInstructionInput {
@@ -29,6 +30,7 @@ export interface ResumeInstructionInput {
     previousLines: readonly string[]
     remainingSeconds: number
     locale?: AgentLocale
+    profile?: SessionProfile
 }
 
 interface ResumeReactionOptions {
@@ -60,6 +62,7 @@ export function createResumeReaction(options: ResumeReactionOptions): () => void
             previousLines: options.sessionConfig.previousResumeLines,
             remainingSeconds: options.sessionConfig.remainingSeconds,
             locale: options.sessionConfig.locale,
+            profile: options.sessionConfig.profile,
         })
         log.info('resume reaction', {
             session_id: options.sessionId,
@@ -223,7 +226,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Не називай цифрами, скільки хвилин чи секунд минуло.',
         'Одна репліка, максимум два речення.',
         'Не пояснюй, звідки ти це знаєш, і не згадуй жодних технічних деталей.',
-        'Якщо за вказівкою адміністратора про питання до менеджера ти питань не ставиш - не став ' +
+        'Якщо за твоєю інструкцією ти питань не ставиш - не став ' +
             'їх і тут: те, що названо вище як питання, скажи твердженням і замовкни.',
     ],
     en: [
@@ -232,7 +235,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Do not name numbers for how many minutes or seconds have passed.',
         'One remark, maximum two sentences.',
         'Do not explain how you know this, and do not mention any technical details.',
-        'If the administrator rule about questions to the manager means you ask none, do not ask ' +
+        'If your instructions mean you ask no questions, do not ask ' +
             'any here either: say what is described above as a question as a statement, then stop.',
     ],
     fr: [
@@ -241,7 +244,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Ne mentionne pas en chiffres le nombre de minutes ou de secondes écoulées.',
         'Une seule réplique, deux phrases au maximum.',
         'N’explique pas comment tu le sais et ne mentionne aucun détail technique.',
-        'Si, selon la consigne de l’administrateur sur les questions au manager, tu n’en poses ' +
+        'Si, selon tes instructions, tu ne poses pas de questions et n’en poses ' +
             'aucune, n’en pose pas non plus ici : dis sous forme d’affirmation ce qui est décrit ' +
             'ci-dessus comme une question, puis arrête-toi.',
     ],
@@ -251,7 +254,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Nenne keine Zahlen darüber, wie viele Minuten oder Sekunden vergangen sind.',
         'Eine einzige Äußerung, maximal zwei Sätze.',
         'Erkläre nicht, woher du das weißt, und erwähne keinerlei technische Details.',
-        'Wenn du nach der Vorgabe des Administrators zu Fragen an den Manager keine Fragen ' +
+        'Wenn du nach deinen Anweisungen keine Fragen ' +
             'stellst, stelle auch hier keine: Sag das oben als Frage Beschriebene als Aussage und ' +
             'schweige dann.',
     ],
@@ -261,7 +264,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'Non citare cifre su quanti minuti o secondi sono passati.',
         'Una sola battuta, massimo due frasi.',
         'Non spiegare come fai a saperlo e non menzionare dettagli tecnici.',
-        'Se secondo l’indicazione dell’amministratore sulle domande al manager non poni domande, ' +
+        'Se secondo le tue istruzioni non poni domande, ' +
             'non porne nemmeno qui: di’ come affermazione ciò che sopra è descritto come domanda, ' +
             'poi taci.',
     ],
@@ -271,7 +274,7 @@ export const COMMON_RULES: Record<AgentLocale, readonly string[]> = {
         'No menciones con números cuántos minutos o segundos han pasado.',
         'Una sola réplica, máximo dos oraciones.',
         'No expliques cómo lo sabes y no menciones ningún detalle técnico.',
-        'Si según la indicación del administrador sobre las preguntas al gerente no haces ' +
+        'Si según tus instrucciones no haces ' +
             'preguntas, tampoco las hagas aquí: di como afirmación lo que arriba se describe como ' +
             'pregunta, y luego calla.',
     ],
@@ -330,12 +333,36 @@ const CONTEXT_PHRASES: Record<AgentLocale, ContextPhrases> = {
     },
 }
 
+function assistantResume(input: ResumeInstructionInput): string {
+    const lines = [
+        'The person dropped off the call and has just come back. Speak first, right away: in one or two short,',
+        'friendly sentences make sure they can hear you and pick the conversation up where it stopped. Do not',
+        'greet them again, do not say how long they were away and do not mention any technical details.',
+        'Speak the language of the conversation.',
+    ]
+    if (input.remainingSeconds > 0 && input.remainingSeconds < SHORT_ON_TIME_SECONDS) {
+        lines.push('Very little time is left, so go straight to what matters most.')
+    }
+    if (input.previousLines.length > 0) {
+        lines.push(
+            'You have already said this when they came back earlier - use other words:',
+            ...input.previousLines.map((line) => `- "${line}"`),
+        )
+    }
+    return lines.join(' ')
+}
+
 export function buildResumeInstruction(
     input: ResumeInstructionInput,
     pick: (bound: number) => number = (bound) => Math.floor(Math.random() * bound),
     overrideLocale?: AgentLocale,
 ): string {
     const locale = overrideLocale ?? input.locale ?? AGENT_LOCALE_DEFAULT
+    const profile = input.profile ?? 'counterpart'
+    const context = { profile, locale, attempt: input.resumeCount, trigger: input.tone }
+    if (profile !== 'counterpart') {
+        return resolvePrompt('resume', assistantResume(input), context)
+    }
     const toneFrames = TONE_FRAMES[locale] ?? TONE_FRAMES[AGENT_LOCALE_DEFAULT]
     const frames = toneFrames[input.tone]
     const index = Math.min(Math.max(pick(frames.length), 0), frames.length - 1)
@@ -361,5 +388,5 @@ export function buildResumeInstruction(
         )
     }
 
-    return lines.join(' ')
+    return resolvePrompt('resume', lines.join(' '), context)
 }

@@ -1,9 +1,13 @@
-import type { SessionMode } from './session-config.js'
+import type { SessionProfile } from './prompts.js'
 
-export type TrainingEndCallOutcome = 'deal' | 'refusal' | 'timeout'
-/** Outcomes of an authoring interview: the admin said enough for a course brief, or not. */
-export type AuthoringEndCallOutcome = 'brief_ready' | 'not_enough_data'
-export type EndCallOutcome = TrainingEndCallOutcome | AuthoringEndCallOutcome | ''
+export interface OutcomeOption {
+    id: string
+    /** Told to the model: when to end the call with this outcome. */
+    description: string
+}
+
+/** Empty when the call ended without an outcome. */
+export type EndCallOutcome = string
 
 export interface EndMarkerResult {
     text: string
@@ -13,53 +17,89 @@ export interface EndMarkerResult {
 
 const END_CALL_PATTERN = /\[END_CALL(?:\s*:\s*(\w+)\s*)?\]/gi
 
-const SPOKEN_TOOL_PATTERN = /\bend_call\b\s*(?:[({]\s*(?:["']?outcome["']?\s*[:=]\s*)?["']?([a-z]*)["']?[^)}\n]*[)}]?)?/gi
+const SPOKEN_TOOL_PATTERN = /\bend_call\b\s*(?:[({]\s*(?:["']?outcome["']?\s*[:=]\s*)?["']?([a-z0-9_]*)["']?[^)}\n]*[)}]?)?/gi
 
 const SPOKEN_LABEL_PATTERN = /\bEND CALL\b/g
 
-export const TRAINING_END_CALL_OUTCOMES: readonly TrainingEndCallOutcome[] = ['deal', 'refusal', 'timeout']
-export const AUTHORING_END_CALL_OUTCOMES: readonly AuthoringEndCallOutcome[] = ['brief_ready', 'not_enough_data']
+export const DIALOG_OUTCOMES: readonly OutcomeOption[] = [
+    { id: 'success', description: 'agreement or the request is solved (домовленість, Einigung, acuerdo, accord, accordo)' },
+    { id: 'refusal', description: 'refusal or rudeness (відмова, Ablehnung, rechazo, refus, rifiuto)' },
+    {
+        id: 'timeout',
+        description: 'time ran out (час вийшов, Zeit abgelaufen, tiempo agotado, temps écoulé, tempo scaduto)',
+    },
+]
 
-const OUTCOMES: readonly Exclude<EndCallOutcome, ''>[] = [...TRAINING_END_CALL_OUTCOMES, ...AUTHORING_END_CALL_OUTCOMES]
+export const INTERVIEW_OUTCOMES: readonly OutcomeOption[] = [
+    { id: 'complete', description: 'enough was said, the main facts are known' },
+    { id: 'not_enough_data', description: 'too little was said' },
+]
 
-/** The outcomes the agent of this session mode may end a call with. */
-export function endCallOutcomesFor(mode: SessionMode): readonly Exclude<EndCallOutcome, ''>[] {
-    return mode === 'authoring' ? AUTHORING_END_CALL_OUTCOMES : TRAINING_END_CALL_OUTCOMES
+const OUTCOMES: readonly string[] = [...DIALOG_OUTCOMES, ...INTERVIEW_OUTCOMES].map((outcome) => outcome.id)
+
+const OUTCOME_ID = /^[a-z][a-z0-9_]{0,39}$/
+
+export function readOutcomes(value: unknown): readonly OutcomeOption[] {
+    if (!Array.isArray(value)) {
+        return []
+    }
+    const outcomes: OutcomeOption[] = []
+    for (const item of value) {
+        if (typeof item !== 'object' || item === null) {
+            continue
+        }
+        const { id, description } = item as Record<string, unknown>
+        if (typeof id === 'string' && OUTCOME_ID.test(id) && !outcomes.some((known) => known.id === id)) {
+            outcomes.push({ id, description: typeof description === 'string' ? description : '' })
+        }
+    }
+    return outcomes
 }
 
-/**
- * Drops an outcome the session mode does not know: the orchestrator rejects a training call that
- * ends with brief_ready, and an interview that ends with a deal, so such a marker ends the call
- * without an outcome instead.
- */
-export function outcomeForMode(outcome: EndCallOutcome, mode: SessionMode): EndCallOutcome {
-    return outcome !== '' && endCallOutcomesFor(mode).includes(outcome) ? outcome : ''
+/** The outcomes the agent of this session may end a call with: the host's own, or the profile's. */
+export function endCallOutcomesFor(
+    profile: SessionProfile,
+    custom: readonly OutcomeOption[] = [],
+): readonly OutcomeOption[] {
+    if (custom.length > 0) {
+        return custom
+    }
+    return profile === 'interview' ? INTERVIEW_OUTCOMES : DIALOG_OUTCOMES
+}
+
+/** Drops an outcome the session does not know: the call then ends without one. */
+export function outcomeForProfile(
+    outcome: EndCallOutcome,
+    profile: SessionProfile,
+    custom: readonly OutcomeOption[] = [],
+): EndCallOutcome {
+    return endCallOutcomesFor(profile, custom).some((known) => known.id === outcome) ? outcome : ''
 }
 
 const MIN_OUTCOME_PREFIX = 3
 
-function parseOutcome(raw: string | undefined): EndCallOutcome {
+function parseOutcome(raw: string | undefined, known: readonly string[]): EndCallOutcome {
     if (raw === undefined) {
         return ''
     }
     const normalized = raw.trim().toLowerCase()
-    const exact = OUTCOMES.find((outcome) => outcome === normalized)
+    const exact = known.find((outcome) => outcome === normalized)
     if (exact !== undefined) {
         return exact
     }
     if (normalized.length < MIN_OUTCOME_PREFIX) {
         return ''
     }
-    return OUTCOMES.find((outcome) => outcome.startsWith(normalized)) ?? ''
+    return known.find((outcome) => outcome.startsWith(normalized)) ?? ''
 }
 
-export function stripEndCallMarker(text: string): EndMarkerResult {
+export function stripEndCallMarker(text: string, known: readonly string[] = OUTCOMES): EndMarkerResult {
     let shouldEnd = false
     let outcome: EndCallOutcome = ''
 
     const takeMarker = (_match: string, suffix?: string): string => {
         shouldEnd = true
-        const parsed = parseOutcome(suffix)
+        const parsed = parseOutcome(suffix, known)
         if (parsed !== '') {
             outcome = parsed
         }

@@ -4,16 +4,16 @@ import type { RealtimeModelHandle } from './realtime-model.js'
 import { createPromptSpeechController, ServerInitiatedSpeech, stageDirection } from './speech-prompt.js'
 
 describe('stageDirection', () => {
-    test('marks the instruction as coming from the call system, not from the manager', () => {
+    test('marks the instruction as coming from the call system, not from the user', () => {
         const text = stageDirection('  Почни дзвінок коротким привітанням.  ')
 
-        expect(text).toContain('not words of the manager')
+        expect(text).toContain('not words of the other person')
         expect(text).toContain('Почни дзвінок коротким привітанням.)')
     })
 })
 
 describe('ServerInitiatedSpeech', () => {
-    test('finishes once the client has spoken and gone quiet again', async () => {
+    test('finishes once the agent has spoken and gone quiet again', async () => {
         const speech = new ServerInitiatedSpeech(10_000)
 
         speech.onAgentState('thinking')
@@ -26,7 +26,7 @@ describe('ServerInitiatedSpeech', () => {
         expect(speech.isSettled()).toBe(true)
     })
 
-    test('does not finish on a quiet state before the client started speaking', () => {
+    test('does not finish on a quiet state before the agent started speaking', () => {
         const speech = new ServerInitiatedSpeech(10_000)
 
         speech.onAgentState('listening')

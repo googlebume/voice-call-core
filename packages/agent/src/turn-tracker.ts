@@ -27,13 +27,13 @@ export class TurnTracker {
      * сесію, і джоб після повернення інакше мовчки втратив би весь другий відрізок розмови.
      */
     private nextIndex: number
-    private managerDraftIndex: number | null = null
+    private userDraftIndex: number | null = null
     /** Одноразова позначка: наступна фінальна репліка агента - це реакція на повернення. */
     private resumeReactionPending = false
     private paused = false
     private hangupRequested = false
-    /** Last final manager replica - used to let a manager-requested hangup bypass the floor. */
-    private lastManagerFinalText = ''
+    /** Last final user replica - used to let a user-requested hangup bypass the floor. */
+    private lastUserFinalText = ''
     private readonly speaking = new Set<VoiceTurnSpeaker>()
     // The STT delivers a final well after the words were said, so a speaker can
     // already be into their next utterance by the time the previous one is
@@ -62,6 +62,7 @@ export class TurnTracker {
         onAgentHangup: (outcome: EndCallOutcome) => HangupRequest | void = () => 'committed',
         turnIndexBase = 0,
         reportRetry: EventRetryOptions = { backoffMs: TURN_REPORT_BACKOFF_MS },
+        private readonly outcomeIds?: readonly string[],
     ) {
         this.nextIndex = Math.max(0, turnIndexBase)
         this.publisher = publisher
@@ -123,7 +124,7 @@ export class TurnTracker {
             turn_index: turn.index,
             text_preview: truncateText(turn.text),
         })
-        const text = turn.speaker === 'client' ? stripEndCallMarker(turn.text).text : turn.text
+        const text = turn.speaker === 'agent' ? stripEndCallMarker(turn.text).text : turn.text
         this.reportTurn(turn.index, turn.speaker, text, this.publisher.offsetAtWallMs(turn.startWallMs))
     }
 
@@ -158,7 +159,7 @@ export class TurnTracker {
     }
 
     /**
-     * Позначити наступну репліку клієнта як реакцію на повернення менеджера. Оркестратор
+     * Позначити наступну репліку агента як реакцію на повернення співрозмовника. Сервер
      * збирає такі репліки, щоб на наступному поверненні агент не сказав те саме.
      */
     markNextAgentTurnAsResumeReaction(): void {
@@ -167,16 +168,16 @@ export class TurnTracker {
 
     setPaused(paused: boolean): void {
         if (paused && !this.paused) {
-            this.discardManagerDraft()
+            this.discardUserDraft()
             this.duplex?.closeOpen()
         }
         this.paused = paused
     }
 
-    private discardManagerDraft(): void {
-        this.managerDraftIndex = null
-        this.speaking.delete('manager')
-        this.utteranceStarts.delete('manager')
+    private discardUserDraft(): void {
+        this.userDraftIndex = null
+        this.speaking.delete('user')
+        this.utteranceStarts.delete('user')
     }
 
     isPaused(): boolean {
@@ -189,14 +190,14 @@ export class TurnTracker {
      * stands until they fall silent and start again.
      */
     markSpeechStart(speaker: VoiceTurnSpeaker): void {
-        if (this.paused && speaker === 'manager') {
+        if (this.paused && speaker === 'user') {
             return
         }
         if (this.speaking.has(speaker)) {
             return
         }
-        if (speaker === 'client') {
-            this.duplex?.onClientSpeechStart()
+        if (speaker === 'agent') {
+            this.duplex?.onAgentSpeechStart()
         }
         this.speaking.add(speaker)
         this.startsFor(speaker).push({ atMs: this.publisher.currentOffsetMs(), reported: false })
@@ -250,7 +251,7 @@ export class TurnTracker {
         return text.trim() === ''
     }
 
-    onManagerText(text: string, isFinal: boolean): void {
+    onUserText(text: string, isFinal: boolean): void {
         if (this.paused) {
             return
         }
@@ -259,31 +260,31 @@ export class TurnTracker {
         }
         if (this.duplex !== null) {
             if (isFinal) {
-                this.lastManagerFinalText = text
+                this.lastUserFinalText = text
             }
             return
         }
 
-        if (this.managerDraftIndex === null) {
-            this.managerDraftIndex = this.nextIndex
+        if (this.userDraftIndex === null) {
+            this.userDraftIndex = this.nextIndex
             this.nextIndex += 1
             // Fallback when no VAD transition was seen: the first transcript chunk
             // is still far closer to the start than the final one.
-            const starts = this.startsFor('manager')
+            const starts = this.startsFor('user')
             if (starts.length === 0) {
                 starts.push({ atMs: this.publisher.currentOffsetMs(), reported: false })
             }
         }
 
-        const turnIndex = this.managerDraftIndex
+        const turnIndex = this.userDraftIndex
         this.publisher.transcript({
             turn_index: turnIndex,
-            speaker: 'manager',
+            speaker: 'user',
             text,
             is_final: isFinal,
         })
 
-        log.debug('manager transcript', {
+        log.debug('user transcript', {
             session_id: this.sessionId,
             turn_index: turnIndex,
             is_final: isFinal,
@@ -291,23 +292,23 @@ export class TurnTracker {
         })
 
         if (isFinal) {
-            this.managerDraftIndex = null
-            this.lastManagerFinalText = text
-            this.reportTurn(turnIndex, 'manager', text)
+            this.userDraftIndex = null
+            this.lastUserFinalText = text
+            this.reportTurn(turnIndex, 'user', text)
         }
     }
 
-    /** The manager's most recent finished turn, if any. */
-    lastManagerText(): string {
-        return this.lastManagerFinalText
+    /** The user's most recent finished turn, if any. */
+    lastUserText(): string {
+        return this.lastUserFinalText
     }
 
-    onClientText(text: string): void {
+    onAgentText(text: string): void {
         if (this.isBlank(text)) {
             return
         }
 
-        const { text: cleaned, shouldEnd, outcome } = stripEndCallMarker(text)
+        const { text: cleaned, shouldEnd, outcome } = stripEndCallMarker(text, this.outcomeIds)
         if (this.duplex !== null) {
             // The full-duplex transcript is built from the model's timed fragments instead.
         } else if (!this.isBlank(cleaned)) {
@@ -316,20 +317,20 @@ export class TurnTracker {
 
             this.publisher.transcript({
                 turn_index: turnIndex,
-                speaker: 'client',
+                speaker: 'agent',
                 text: cleaned,
                 is_final: true,
             })
 
-            log.debug('client transcript', {
+            log.debug('agent transcript', {
                 session_id: this.sessionId,
                 turn_index: turnIndex,
                 text_preview: truncateText(cleaned),
             })
 
-            this.reportTurn(turnIndex, 'client', cleaned)
+            this.reportTurn(turnIndex, 'agent', cleaned)
         } else if (shouldEnd) {
-            log.info('client end marker without spoken text', { session_id: this.sessionId })
+            log.info('agent end marker without spoken text', { session_id: this.sessionId })
         }
 
         if (shouldEnd) {
@@ -355,7 +356,7 @@ export class TurnTracker {
     private reportTurn(turnIndex: number, speaker: VoiceTurnSpeaker, text: string, knownOffsetMs?: number): void {
         const offsetMs = knownOffsetMs ?? this.takeTurnStartMs(speaker)
         this.lastReportedSpeaker = speaker
-        const isResumeReaction = speaker === 'client' && this.resumeReactionPending
+        const isResumeReaction = speaker === 'agent' && this.resumeReactionPending
         if (isResumeReaction) {
             this.resumeReactionPending = false
         }
