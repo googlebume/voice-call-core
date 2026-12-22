@@ -1,0 +1,8 @@
+{
+  "name": "voice-call-core-example-offline",
+  "private": true,
+  "type": "module",
+  "scripts": { "agent": "tsx agent.ts start", "check": "tsx check.ts", "types": "tsc --noEmit" },
+  "dependencies": { "@livekit/agents": "1.12.0", "@livekit/rtc-node": "1.2.4", "@voice-call-core/agent": "workspace:*", "tsx": "^4.23.16" },
+  "devDependencies": { "@types/node": "^24.19.5", "typescript": "~6.0.2" }
+}
