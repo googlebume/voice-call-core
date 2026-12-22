@@ -1,0 +1,17 @@
+{
+  "name": "voice-call-core-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["packages/*", "examples/offline"],
+  "scripts": {
+    "check:offline": "examples/offline/run.sh",
+    "check:phone": "examples/offline/run.sh phone",
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test"
+  },
+  "trustedDependencies": ["@livekit/agents", "@livekit/rtc-node", "@livekit/local-inference", "protobufjs"],
+  "patchedDependencies": {
+    "@livekit/agents-plugin-google@1.12.0": "patches/@livekit%2Fagents-plugin-google@1.12.0.patch"
+  }
+}
