@@ -45,7 +45,7 @@ index 1dc460728ae45c6c96daa2d89fc30df63c2b54c6..daf50ae2ceb5ce5e613d90ffe30f1805
          this.earlyCompletionPending = true;
          this.markCurrentGenerationDone();
 +      } else {
-+        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // Nothing of this reply reached the room: the server ended the person's turn too early
 +        // and they kept talking. Left open, the generation would swallow the reply to the rest
 +        // of their phrase, since nobody reads an interrupted generation.
 +        this.markCurrentGenerationDone();
@@ -200,7 +200,7 @@ index 7aff3d3ace7cb723a8cccdb1a8269af2eccf983f..401a0aaba9ba75aa365581136cb5598d
          this.earlyCompletionPending = true;
          this.markCurrentGenerationDone();
 +      } else {
-+        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // Nothing of this reply reached the room: the server ended the person's turn too early
 +        // and they kept talking. Left open, the generation would swallow the reply to the rest
 +        // of their phrase, since nobody reads an interrupted generation.
 +        this.markCurrentGenerationDone();
@@ -346,7 +346,7 @@ index 3de6659387991ca4c03ee55f351937092e8b6e16..c71b4a4759f94e44e076ff36976c12f5
          this.earlyCompletionPending = true;
          this.markCurrentGenerationDone();
 +      } else {
-+        // Nothing of this reply reached the room: the server ended the manager's turn too early
++        // Nothing of this reply reached the room: the server ended the person's turn too early
 +        // and they kept talking. Left open, the generation would swallow the reply to the rest
 +        // of their phrase, since nobody reads an interrupted generation.
 +        this.markCurrentGenerationDone();
