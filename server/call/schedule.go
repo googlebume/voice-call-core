@@ -1,4 +1,4 @@
-package managercall
+package call
 
 import (
 	"math/rand/v2"
@@ -17,18 +17,19 @@ const (
 	windowTimeLayout = "15:04"
 )
 
+// Window is a span of days and hours; the moment inside it is picked at random.
 type Window struct {
-	DateFrom string
-	DateTo   string
-	TimeFrom string
-	TimeTo   string
-	Timezone string
+	DateFrom string `json:"date_from"`
+	DateTo   string `json:"date_to"`
+	TimeFrom string `json:"time_from"`
+	TimeTo   string `json:"time_to"`
+	Timezone string `json:"timezone"`
 }
 
 type Schedule struct {
-	Kind        ScheduleKind
-	ScheduledAt *time.Time
-	Window      *Window
+	Kind        ScheduleKind `json:"kind,omitempty"`
+	ScheduledAt *time.Time   `json:"scheduled_at,omitempty"`
+	Window      *Window      `json:"window,omitempty"`
 }
 
 type interval struct {
