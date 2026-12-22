@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 func TestAgentDispatchMetadataRoundTrip(t *testing.T) {
@@ -44,18 +44,18 @@ func TestAgentDispatchMetadataEncodeFitsLimit(t *testing.T) {
 	}
 }
 
-func TestAgentDispatchMetadataRejectsInvalidVoice(t *testing.T) {
+func TestAgentDispatchMetadataRequiresVoice(t *testing.T) {
 	in := AgentDispatchMetadata{
 		SessionID: "8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f",
 		Model:     "gpt-realtime-2",
-		Voice:     "not-a-voice",
+		Voice:     "",
 	}
 	_, err := in.Encode()
 	if err == nil {
 		t.Fatal("Encode() error = nil, want validation error")
 	}
-	if !errors.Is(err, ddd.ErrValidation) {
-		t.Fatalf("Encode() error = %v, want errors.Is(..., ddd.ErrValidation)", err)
+	if !errors.Is(err, fault.ErrValidation) {
+		t.Fatalf("Encode() error = %v, want errors.Is(..., fault.ErrValidation)", err)
 	}
 }
 

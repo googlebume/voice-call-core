@@ -1,11 +1,11 @@
-package realtimevoice
+package voices
 
 import (
 	"errors"
 	"math"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 func TestParseSpeedAcceptsWholeRange(t *testing.T) {
@@ -26,7 +26,7 @@ func TestParseSpeedRejectsOutOfRange(t *testing.T) {
 	t.Parallel()
 
 	for _, value := range []float64{0, 0.9, 1.51, 4} {
-		if _, err := ParseSpeed(value); !errors.Is(err, ddd.ErrValidation) {
+		if _, err := ParseSpeed(value); !errors.Is(err, fault.ErrValidation) {
 			t.Fatalf("ParseSpeed(%v) error = %v", value, err)
 		}
 	}

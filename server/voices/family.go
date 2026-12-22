@@ -1,16 +1,16 @@
-package realtimevoice
+package voices
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/aimodel"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
-// Family - набір голосів, який розуміє конкретна голосова модель. Провайдер сам по собі
-// цього не визначає: OpenAI Realtime і GPT-Live мають різні голоси.
+// Family is the voice set one kind of model understands. The provider alone does not decide it:
+// OpenAI Realtime and GPT-Live have different voices.
 type Family string
 
 const (
@@ -25,13 +25,13 @@ var familyVoices = map[Family][]Voice{
 	FamilyGeminiLive:     {Zephyr, Kore, Leda, Aoede, Puck, Charon, Fenrir, Orus},
 }
 
-// Голоси, якими заміняємо несумісний голос тієї ж статі: marin і cedar є в обох сім'ях OpenAI.
+// Replacements for an incompatible voice of the same tone: both OpenAI families have them.
 var preferredByTone = map[Tone]Voice{
 	ToneFeminine:  Marin,
 	ToneMasculine: Cedar,
 }
 
-// FamilyOf - сім'я голосів для пари провайдер/модель.
+// FamilyOf returns the voice family of a provider and model pair.
 func FamilyOf(provider aimodel.Provider, model string) (Family, error) {
 	switch provider {
 	case aimodel.ProviderOpenAI:
@@ -42,11 +42,11 @@ func FamilyOf(provider aimodel.Provider, model string) (Family, error) {
 	case aimodel.ProviderGemini:
 		return FamilyGeminiLive, nil
 	default:
-		return "", fmt.Errorf("%w: %q is not a supported voice provider", ddd.ErrValidation, provider)
+		return "", fmt.Errorf("%w: %q is not a supported voice provider", fault.ErrValidation, provider)
 	}
 }
 
-// VoicesForModel - голоси, які підтримує модель, у порядку каталогу.
+// VoicesForModel lists the voices a model supports, in catalog order.
 func VoicesForModel(provider aimodel.Provider, model string) []Voice {
 	family, err := FamilyOf(provider, model)
 	if err != nil {
@@ -62,8 +62,8 @@ func VoicesForModel(provider aimodel.Provider, model string) []Voice {
 	return out
 }
 
-// VoiceModels - ефективні голосові моделі організації (або платформи) по провайдерах.
-// Порожня модель означає, що провайдер не налаштований і голосів не дає.
+// VoiceModels are the voice models in use per provider; an empty model means the provider is not
+// configured and gives no voices.
 type VoiceModels struct {
 	OpenAI string
 	Gemini string
@@ -80,7 +80,7 @@ func (m VoiceModels) modelFor(provider aimodel.Provider) string {
 	}
 }
 
-// Available - голоси, доступні з такими моделями, у порядку каталогу.
+// Available lists the voices these models can speak with, in catalog order.
 func Available(models VoiceModels) []Voice {
 	out := make([]Voice, 0, len(all))
 	for _, voice := range all {
@@ -96,7 +96,7 @@ func Available(models VoiceModels) []Voice {
 	return out
 }
 
-// SupportedBy - чи може модель свого провайдера говорити цим голосом.
+// SupportedBy reports whether a model of the voice's own provider can speak with it.
 func SupportedBy(voice Voice, model string) bool {
 	provider, err := ProviderOf(voice)
 	if err != nil {
@@ -105,10 +105,9 @@ func SupportedBy(voice Voice, model string) bool {
 	return slices.Contains(VoicesForModel(provider, model), voice)
 }
 
-// CompatibleVoice повертає голос, яким модель реально може говорити: сам voice, якщо модель
-// його підтримує, інакше детерміновану заміну тієї ж сім'ї й статі (marin для жіночого,
-// cedar для чоловічого, далі перший того ж тону), а без такої - голос сім'ї за замовчуванням.
-// Порожня модель або невідомий голос лишають voice без змін: вибрати нема з чого.
+// CompatibleVoice returns a voice the model can really speak with: the voice itself, else a fixed
+// replacement of the same tone, else the family default. An empty model or an unknown voice leaves
+// the voice as is.
 func CompatibleVoice(voice Voice, model string) (Voice, bool) {
 	provider, err := ProviderOf(voice)
 	if err != nil || strings.TrimSpace(model) == "" {
@@ -133,7 +132,7 @@ func CompatibleVoice(voice Voice, model string) (Voice, bool) {
 	return candidates[0], true
 }
 
-// EnsureAvailable перевіряє, що голос є серед доступних; помилка перелічує доступні голоси.
+// EnsureAvailable checks the voice against the available ones; the error lists them.
 func EnsureAvailable(voice string, available []Voice) error {
 	trimmed := strings.TrimSpace(voice)
 	if slices.Contains(available, Voice(trimmed)) {
@@ -149,6 +148,6 @@ func EnsureAvailable(voice string, available []Voice) error {
 	}
 	return fmt.Errorf(
 		"%w: realtime_voice %q is not available for the selected voice models; available voices: %s",
-		ddd.ErrValidation, trimmed, list,
+		fault.ErrValidation, trimmed, list,
 	)
 }

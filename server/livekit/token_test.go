@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/googlebume/voice-call-core/server/fault"
 	"github.com/livekit/protocol/auth"
 	lkproto "github.com/livekit/protocol/livekit"
-	"github.com/todo/sales-trainer/libs/ddd"
 )
 
 func testIssuerConfig() Config {
@@ -18,7 +18,7 @@ func testIssuerConfig() Config {
 		URL:                  "wss://example.livekit.cloud",
 		APIKey:               "APItestkey123",
 		APISecret:            "test-secret-at-least-16",
-		AgentName:            "sales-trainer-client",
+		AgentName:            "voice-agent",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
 		RoomDepartureTimeout: 60 * time.Second,
@@ -33,14 +33,14 @@ func TestIssuerIssue(t *testing.T) {
 	}
 
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
-	userID := uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	userID := "account:42"
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 
 	issued, err := issuer.Issue(IssueTokenParams{
 		SessionID:       sessionID,
 		UserID:          userID,
-		ParticipantName: "Test Manager",
-		Mode:            "free",
+		ParticipantName: "Test User",
+		Channel:         "browser",
 		Model:           "gpt-realtime-2",
 		Voice:           "marin",
 		Now:             now,
@@ -51,8 +51,8 @@ func TestIssuerIssue(t *testing.T) {
 	if issued.URL != "wss://example.livekit.cloud" {
 		t.Fatalf("URL = %q, want wss://example.livekit.cloud", issued.URL)
 	}
-	if issued.Room != RoomName("free", sessionID) {
-		t.Fatalf("Room = %q, want %q", issued.Room, RoomName("free", sessionID))
+	if issued.Room != RoomName("browser", sessionID) {
+		t.Fatalf("Room = %q, want %q", issued.Room, RoomName("browser", sessionID))
 	}
 	if issued.Identity != ParticipantIdentity(userID, sessionID) {
 		t.Fatalf("Identity = %q, want %q", issued.Identity, ParticipantIdentity(userID, sessionID))
@@ -107,14 +107,14 @@ func TestIssuerIssueEmbedsAgentDispatch(t *testing.T) {
 	}
 
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
-	userID := uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	userID := "account:42"
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 
 	issued, err := issuer.Issue(IssueTokenParams{
 		SessionID:       sessionID,
 		UserID:          userID,
-		ParticipantName: "Test Manager",
-		Mode:            "free",
+		ParticipantName: "Test User",
+		Channel:         "browser",
 		Model:           "gpt-realtime-2",
 		Voice:           "marin",
 		Now:             now,
@@ -175,12 +175,12 @@ func TestIssuerIssueDeterministicRoom(t *testing.T) {
 	}
 
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
-	userID := uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	userID := "account:42"
 	params := IssueTokenParams{
 		SessionID:       sessionID,
 		UserID:          userID,
-		ParticipantName: "Test Manager",
-		Mode:            "free",
+		ParticipantName: "Test User",
+		Channel:         "browser",
 		Model:           "gpt-realtime-2",
 		Voice:           "marin",
 		Now:             time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC),
@@ -210,9 +210,9 @@ func TestIssuerIssueRejectsBadParams(t *testing.T) {
 
 	_, err = issuer.Issue(IssueTokenParams{
 		SessionID:       uuid.Nil,
-		UserID:          uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
-		ParticipantName: "Test Manager",
-		Mode:            "free",
+		UserID:          "account:42",
+		ParticipantName: "Test User",
+		Channel:         "browser",
 		Model:           "gpt-realtime-2",
 		Voice:           "marin",
 		Now:             time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC),
@@ -220,8 +220,8 @@ func TestIssuerIssueRejectsBadParams(t *testing.T) {
 	if err == nil {
 		t.Fatal("Issue() error = nil, want validation error")
 	}
-	if !errors.Is(err, ddd.ErrValidation) {
-		t.Fatalf("Issue() error = %v, want errors.Is(..., ddd.ErrValidation)", err)
+	if !errors.Is(err, fault.ErrValidation) {
+		t.Fatalf("Issue() error = %v, want errors.Is(..., fault.ErrValidation)", err)
 	}
 }
 
@@ -232,8 +232,8 @@ func TestNewIssuerRejectsEmptyAgentName(t *testing.T) {
 	if err == nil {
 		t.Fatal("NewIssuer() error = nil, want validation error for empty agent name")
 	}
-	if !errors.Is(err, ddd.ErrValidation) {
-		t.Fatalf("NewIssuer() error = %v, want errors.Is(..., ddd.ErrValidation)", err)
+	if !errors.Is(err, fault.ErrValidation) {
+		t.Fatalf("NewIssuer() error = %v, want errors.Is(..., fault.ErrValidation)", err)
 	}
 }
 
@@ -243,12 +243,12 @@ func TestIssuerIssueTruncatesParticipantName(t *testing.T) {
 		t.Fatalf("NewIssuer() error = %v", err)
 	}
 
-	longName := strings.Repeat("н", 80)
+	longName := strings.Repeat("é", 80)
 	issued, err := issuer.Issue(IssueTokenParams{
 		SessionID:       uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"),
-		UserID:          uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+		UserID:          "account:42",
 		ParticipantName: longName,
-		Mode:            "free",
+		Channel:         "browser",
 		Model:           "gpt-realtime-2",
 		Voice:           "marin",
 		Now:             time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC),

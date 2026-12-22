@@ -6,9 +6,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/googlebume/voice-call-core/server/fault"
 	"github.com/livekit/protocol/auth"
 	lkproto "github.com/livekit/protocol/livekit"
-	"github.com/todo/sales-trainer/libs/ddd"
 )
 
 type Issuer struct {
@@ -24,14 +24,13 @@ func NewIssuer(cfg Config) (*Issuer, error) {
 
 type IssueTokenParams struct {
 	SessionID       uuid.UUID
-	UserID          uuid.UUID
+	UserID          string
 	ParticipantName string
-	Mode            string
+	Channel         string
 	Model           string
 	Voice           string
-	// SkipAgentDispatch лишає токен без блоку Agents. Потрібен на поверненні до перерваної
-	// розмови: там агента диспатчить оркестратор явно (див. dispatch.go), і другий, неявний
-	// диспатч від щойно створеної кімнати привів би в неї одразу двох клієнтів.
+	// SkipAgentDispatch leaves the Agents block out: on a return the agent is dispatched explicitly,
+	// and a second, implicit dispatch would bring two agents into the room.
 	SkipAgentDispatch bool
 	Now               time.Time
 }
@@ -46,20 +45,20 @@ type IssuedToken struct {
 
 func (i *Issuer) Issue(params IssueTokenParams) (IssuedToken, error) {
 	if params.SessionID == uuid.Nil {
-		return IssuedToken{}, fmt.Errorf("%w: session_id is required", ddd.ErrValidation)
+		return IssuedToken{}, fmt.Errorf("%w: session_id is required", fault.ErrValidation)
 	}
-	if params.UserID == uuid.Nil {
-		return IssuedToken{}, fmt.Errorf("%w: user_id is required", ddd.ErrValidation)
+	if params.UserID == "" {
+		return IssuedToken{}, fmt.Errorf("%w: user_id is required", fault.ErrValidation)
 	}
-	if params.Mode == "" {
-		return IssuedToken{}, fmt.Errorf("%w: mode is required", ddd.ErrValidation)
+	if params.Channel == "" {
+		return IssuedToken{}, fmt.Errorf("%w: channel is required", fault.ErrValidation)
 	}
 	if params.Now.IsZero() {
-		return IssuedToken{}, fmt.Errorf("%w: now is required", ddd.ErrValidation)
+		return IssuedToken{}, fmt.Errorf("%w: now is required", fault.ErrValidation)
 	}
 
 	name := truncateRunes(params.ParticipantName, 64)
-	room := RoomName(params.Mode, params.SessionID)
+	room := RoomName(params.Channel, params.SessionID)
 	identity := ParticipantIdentity(params.UserID, params.SessionID)
 
 	metadata, err := (AgentDispatchMetadata{

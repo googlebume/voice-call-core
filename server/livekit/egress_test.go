@@ -21,7 +21,7 @@ func testEgressConfig(t *testing.T, baseURL string) Config {
 		URL:                  "ws://localhost:7880",
 		APIKey:               "devkey",
 		APISecret:            "devsecretdevsecretdevsecretdevsecret",
-		AgentName:            "sales-trainer-client",
+		AgentName:            "voice-agent",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
 		RoomDepartureTimeout: 60 * time.Second,
@@ -76,7 +76,7 @@ func TestStartRoomAudioRecordingSendsAudioOnlyS3Request(t *testing.T) {
 	}
 
 	handle, err := client.StartRoomAudioRecording(context.Background(), StartRecordingInput{
-		Room: "st-free-abc",
+		Room: "call-free-abc",
 		Key:  "org/a/voice/recordings/2026/08/07/b/audio.ogg",
 		S3: S3Target{
 			AccessKey:      "ak",
@@ -103,7 +103,7 @@ func TestStartRoomAudioRecordingSendsAudioOnlyS3Request(t *testing.T) {
 	if !gotRequest.GetAudioOnly() {
 		t.Fatalf("AudioOnly = false, want true")
 	}
-	if gotRequest.GetRoomName() != "st-free-abc" {
+	if gotRequest.GetRoomName() != "call-free-abc" {
 		t.Fatalf("RoomName = %q", gotRequest.GetRoomName())
 	}
 

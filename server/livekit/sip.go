@@ -73,6 +73,8 @@ type SIPClient interface {
 	EnsureOutboundTrunk(ctx context.Context, in OutboundTrunkInput) (string, error)
 	CreateParticipant(ctx context.Context, in SIPCallInput) error
 	ProbeSIP(ctx context.Context, trunkID string) error
+	EnsureInboundLine(ctx context.Context, in InboundLineInput) (InboundLineIDs, error)
+	DeleteInboundLine(ctx context.Context, ids InboundLineIDs) error
 }
 
 type NoopSIPClient struct{}
@@ -86,6 +88,14 @@ func (NoopSIPClient) CreateParticipant(context.Context, SIPCallInput) error {
 }
 
 func (NoopSIPClient) ProbeSIP(context.Context, string) error {
+	return ErrSIPUnavailable
+}
+
+func (NoopSIPClient) EnsureInboundLine(_ context.Context, in InboundLineInput) (InboundLineIDs, error) {
+	return in.Line, ErrSIPUnavailable
+}
+
+func (NoopSIPClient) DeleteInboundLine(context.Context, InboundLineIDs) error {
 	return ErrSIPUnavailable
 }
 

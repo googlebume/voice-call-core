@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 func TestValidateModelIDAcceptsOrdinaryIdentifiers(t *testing.T) {
@@ -38,7 +38,7 @@ func TestValidateModelIDRejectsEmpty(t *testing.T) {
 	t.Parallel()
 
 	for _, value := range []string{"", "   "} {
-		if _, err := ValidateModelID(value); !errors.Is(err, ddd.ErrValidation) {
+		if _, err := ValidateModelID(value); !errors.Is(err, fault.ErrValidation) {
 			t.Fatalf("ValidateModelID(%q) err = %v, want validation error", value, err)
 		}
 	}
@@ -48,7 +48,7 @@ func TestValidateModelIDRejectsTooLong(t *testing.T) {
 	t.Parallel()
 
 	tooLong := strings.Repeat("a", ModelIDMax+1)
-	if _, err := ValidateModelID(tooLong); !errors.Is(err, ddd.ErrValidation) {
+	if _, err := ValidateModelID(tooLong); !errors.Is(err, fault.ErrValidation) {
 		t.Fatalf("ValidateModelID(len=%d) err = %v, want validation error", len(tooLong), err)
 	}
 }
@@ -57,7 +57,7 @@ func TestValidateModelIDRejectsUnsupportedCharacters(t *testing.T) {
 	t.Parallel()
 
 	for _, value := range []string{"gpt 4o", "gpt<script>", "gpt;drop"} {
-		if _, err := ValidateModelID(value); !errors.Is(err, ddd.ErrValidation) {
+		if _, err := ValidateModelID(value); !errors.Is(err, fault.ErrValidation) {
 			t.Fatalf("ValidateModelID(%q) err = %v, want validation error", value, err)
 		}
 	}

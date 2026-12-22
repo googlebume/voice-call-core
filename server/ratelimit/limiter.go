@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/todo/sales-trainer/libs/safego"
+	"github.com/googlebume/voice-call-core/server/internal/safego"
 )
 
 const defaultMaxKeys = 100_000

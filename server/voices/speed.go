@@ -1,10 +1,10 @@
-package realtimevoice
+package voices
 
 import (
 	"fmt"
 	"math"
 
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 const (
@@ -22,7 +22,7 @@ func IsValidSpeed(value float64) bool {
 
 func ParseSpeed(value float64) (float64, error) {
 	if !IsValidSpeed(value) {
-		return 0, fmt.Errorf("%w: speed %v is outside %v..%v", ddd.ErrValidation, value, MinSpeed, MaxSpeed)
+		return 0, fmt.Errorf("%w: speed %v is outside %v..%v", fault.ErrValidation, value, MinSpeed, MaxSpeed)
 	}
 	return RoundSpeed(value), nil
 }
