@@ -1,27 +1,22 @@
 package telephony
 
 import (
-	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-)
 
-var (
-	ErrPhoneInvalid    = errors.New("phone number is not a valid E.164 number")
-	ErrPhoneNotAllowed = errors.New("phone number is not in the allowed list")
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 var e164Pattern = regexp.MustCompile(`^\+[1-9]\d{7,14}$`)
 
-func IsE164(number string) bool {
-	return e164Pattern.MatchString(number)
-}
+func IsE164(number string) bool { return e164Pattern.MatchString(number) }
 
+// ParseAllowedNumbers reads a comma-separated list; an empty list allows every number.
 func ParseAllowedNumbers(raw string) []string {
-	parts := strings.Split(raw, ",")
-	allowed := make([]string, 0, len(parts))
-	for _, part := range parts {
+	var allowed []string
+	for part := range strings.SplitSeq(raw, ",") {
 		if number := strings.TrimSpace(part); number != "" {
 			allowed = append(allowed, number)
 		}
@@ -31,14 +26,15 @@ func ParseAllowedNumbers(raw string) []string {
 
 func CheckPhone(number string, allowed []string) error {
 	if !IsE164(number) {
-		return ErrPhoneInvalid
+		return fmt.Errorf("%w: phone must be in E.164 form, for example +380501234567", fault.ErrValidation)
 	}
 	if len(allowed) > 0 && !slices.Contains(allowed, number) {
-		return ErrPhoneNotAllowed
+		return fmt.Errorf("%w: this phone is not in the allowed list", fault.ErrForbidden)
 	}
 	return nil
 }
 
+// MaskNumber is how a number goes to logs.
 func MaskNumber(number string) string {
 	if len(number) <= 4 {
 		return "***"

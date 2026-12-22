@@ -55,7 +55,7 @@ func TestExistingRoomsListsOnlyTheAskedNames(t *testing.T) {
 			t.Errorf("unmarshal request: %v", err)
 			return
 		}
-		writeProto(t, w, &lkproto.ListRoomsResponse{Rooms: []*lkproto.Room{{Name: "st-free-a"}}})
+		writeProto(t, w, &lkproto.ListRoomsResponse{Rooms: []*lkproto.Room{{Name: "call-browser-a"}}})
 	}))
 	defer ts.Close()
 
@@ -63,7 +63,7 @@ func TestExistingRoomsListsOnlyTheAskedNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRoomService error: %v", err)
 	}
-	existing, err := rooms.ExistingRooms(context.Background(), []string{"st-free-a", "st-course-b"})
+	existing, err := rooms.ExistingRooms(context.Background(), []string{"call-browser-a", "call-phone-b"})
 	if err != nil {
 		t.Fatalf("ExistingRooms error: %v", err)
 	}
@@ -74,10 +74,10 @@ func TestExistingRoomsListsOnlyTheAskedNames(t *testing.T) {
 	if gotGrant == nil || !gotGrant.RoomList || gotGrant.RoomAdmin || gotGrant.RoomCreate {
 		t.Fatalf("grant = %+v, want room list only", gotGrant)
 	}
-	if strings.Join(gotRequest.GetNames(), ",") != "st-free-a,st-course-b" {
+	if strings.Join(gotRequest.GetNames(), ",") != "call-browser-a,call-phone-b" {
 		t.Fatalf("names = %v", gotRequest.GetNames())
 	}
-	if !existing["st-free-a"] || existing["st-course-b"] {
+	if !existing["call-browser-a"] || existing["call-phone-b"] {
 		t.Fatalf("existing = %v", existing)
 	}
 }
@@ -114,7 +114,7 @@ func TestExistingRoomsReportsAnOutage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRoomService error: %v", err)
 	}
-	existing, err := rooms.ExistingRooms(context.Background(), []string{"st-free-a"})
+	existing, err := rooms.ExistingRooms(context.Background(), []string{"call-browser-a"})
 	if !errors.Is(err, ErrRoomServiceUnavailable) || existing != nil {
 		t.Fatalf("ExistingRooms() = %v, %v; want ErrRoomServiceUnavailable", existing, err)
 	}
@@ -174,17 +174,17 @@ func TestDeleteRoom(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewRoomService error: %v", err)
 			}
-			err = rooms.DeleteRoom(context.Background(), "st-free-a")
+			err = rooms.DeleteRoom(context.Background(), "call-browser-a")
 			if tt.wantErr == nil && err != nil {
 				t.Fatalf("DeleteRoom error: %v", err)
 			}
 			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
 				t.Fatalf("DeleteRoom error = %v, want %v", err, tt.wantErr)
 			}
-			if !strings.HasSuffix(gotPath, "/twirp/livekit.RoomService/DeleteRoom") || gotRequest.GetRoom() != "st-free-a" {
+			if !strings.HasSuffix(gotPath, "/twirp/livekit.RoomService/DeleteRoom") || gotRequest.GetRoom() != "call-browser-a" {
 				t.Fatalf("path = %q room = %q", gotPath, gotRequest.GetRoom())
 			}
-			if gotGrant == nil || !gotGrant.RoomCreate || gotGrant.Room != "st-free-a" {
+			if gotGrant == nil || !gotGrant.RoomCreate || gotGrant.Room != "call-browser-a" {
 				t.Fatalf("grant = %+v, want room create for the room", gotGrant)
 			}
 		})
@@ -254,7 +254,7 @@ func TestRoomHasAgent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewRoomService error: %v", err)
 			}
-			got, err := rooms.RoomHasAgent(context.Background(), "st-free-a")
+			got, err := rooms.RoomHasAgent(context.Background(), "call-browser-a")
 			if tt.wantErr == nil && err != nil {
 				t.Fatalf("RoomHasAgent error: %v", err)
 			}
@@ -264,10 +264,10 @@ func TestRoomHasAgent(t *testing.T) {
 			if got != tt.want {
 				t.Fatalf("RoomHasAgent = %v, want %v", got, tt.want)
 			}
-			if !strings.HasSuffix(gotPath, "/twirp/livekit.RoomService/ListParticipants") || gotRequest.GetRoom() != "st-free-a" {
+			if !strings.HasSuffix(gotPath, "/twirp/livekit.RoomService/ListParticipants") || gotRequest.GetRoom() != "call-browser-a" {
 				t.Fatalf("path = %q room = %q", gotPath, gotRequest.GetRoom())
 			}
-			if gotGrant == nil || !gotGrant.RoomAdmin || gotGrant.Room != "st-free-a" || gotGrant.RoomCreate {
+			if gotGrant == nil || !gotGrant.RoomAdmin || gotGrant.Room != "call-browser-a" || gotGrant.RoomCreate {
 				t.Fatalf("grant = %+v, want room admin for the room", gotGrant)
 			}
 		})

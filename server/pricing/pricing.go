@@ -1,3 +1,5 @@
+// Package pricing turns model usage into money. Prices live in prices.json and can be replaced as
+// a whole with the AI_MODEL_PRICES variable (same JSON).
 package pricing
 
 import (
@@ -6,8 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/training/internal/domain/aiusage"
+	"github.com/googlebume/voice-call-core/server/aimodel"
 )
 
 //go:embed prices.json
@@ -22,12 +23,12 @@ type row struct {
 	CachedInputAudio float64  `json:"cached_input_audio"`
 	Output           float64  `json:"output"`
 	OutputAudio      float64  `json:"output_audio"`
-	AudioPerMinute   *float64 `json:"audio_per_minute"`    // USD/хв аудіо сесії; відсутнє - посекундного тарифу немає
-	WebSearchPerCall *float64 `json:"web_search_per_call"` // USD за виклик web_search; відсутнє - тарифу пошуку немає
+	AudioPerMinute   *float64 `json:"audio_per_minute"`    // USD per minute of session audio; absent: no per-second price
+	WebSearchPerCall *float64 `json:"web_search_per_call"` // USD per web_search call; absent: no search price
 	Aliases          []string `json:"aliases"`
 }
 
-func Load() (aiusage.PriceBook, error) {
+func Load() (Book, error) {
 	raw := embeddedPrices
 	if override := os.Getenv("AI_MODEL_PRICES"); override != "" {
 		raw = []byte(override)
@@ -35,12 +36,12 @@ func Load() (aiusage.PriceBook, error) {
 	return Parse(raw)
 }
 
-func Parse(raw []byte) (aiusage.PriceBook, error) {
+func Parse(raw []byte) (Book, error) {
 	var rows []row
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return nil, fmt.Errorf("parse AI model prices: %w", err)
 	}
-	book := make(aiusage.PriceBook, len(rows))
+	book := make(Book, len(rows))
 	for _, value := range rows {
 		provider, err := aimodel.ParseProvider(value.Provider)
 		if err != nil {
@@ -50,7 +51,7 @@ func Parse(raw []byte) (aiusage.PriceBook, error) {
 		if err != nil {
 			return nil, fmt.Errorf("price model: %w", err)
 		}
-		price := aiusage.Price{
+		price := Price{
 			Input:            value.Input,
 			CachedInput:      value.CachedInput,
 			InputAudio:       value.InputAudio,
@@ -75,7 +76,7 @@ func Parse(raw []byte) (aiusage.PriceBook, error) {
 			if err != nil {
 				return nil, fmt.Errorf("price model alias: %w", err)
 			}
-			key := aiusage.PriceKey{Provider: provider, Model: id}
+			key := Key{Provider: provider, Model: id}
 			if _, exists := book[key]; exists {
 				return nil, fmt.Errorf("duplicate price for %s/%s", provider, id)
 			}

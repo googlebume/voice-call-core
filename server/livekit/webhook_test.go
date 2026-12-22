@@ -20,7 +20,7 @@ func testWebhookConfig() Config {
 		URL:                  "ws://localhost:7880",
 		APIKey:               "devkey",
 		APISecret:            "devsecretdevsecretdevsecretdevsecret",
-		AgentName:            "sales-trainer-client",
+		AgentName:            "voice-agent",
 		TokenTTL:             30 * time.Minute,
 		RoomEmptyTimeout:     60 * time.Second,
 		RoomDepartureTimeout: 60 * time.Second,

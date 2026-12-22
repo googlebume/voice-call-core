@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/secretbox"
+	"github.com/googlebume/voice-call-core/server/secretbox"
 )
 
 func newKey(t *testing.T) secretbox.Key {

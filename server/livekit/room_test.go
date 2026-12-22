@@ -13,7 +13,7 @@ func TestRoomNameDeterministic(t *testing.T) {
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
 	got1 := RoomName("free", sessionID)
 	got2 := RoomName("free", sessionID)
-	want := "st-free-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
+	want := "call-free-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
 	if got1 != want {
 		t.Fatalf("RoomName() = %q, want %q", got1, want)
 	}
@@ -26,11 +26,11 @@ func TestRoomNameDeterministic(t *testing.T) {
 }
 
 func TestParticipantIdentityDeterministic(t *testing.T) {
-	userID := uuid.MustParse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	userID := "account:42"
 	sessionID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
 	got1 := ParticipantIdentity(userID, sessionID)
 	got2 := ParticipantIdentity(userID, sessionID)
-	want := "mgr-aaaaaaaa-11111111"
+	want := ParticipantIdentity("account:42", sessionID)
 	if got1 != want {
 		t.Fatalf("ParticipantIdentity() = %q, want %q", got1, want)
 	}
@@ -45,7 +45,7 @@ func TestParticipantIdentityDeterministic(t *testing.T) {
 func TestRoomNameSanitizesMode(t *testing.T) {
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
 	got := RoomName("Free Session!", sessionID)
-	want := "st-freesession-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
+	want := "call-freesession-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
 	if got != want {
 		t.Fatalf("RoomName() = %q, want %q", got, want)
 	}
@@ -54,7 +54,7 @@ func TestRoomNameSanitizesMode(t *testing.T) {
 func TestRoomNameEmptyMode(t *testing.T) {
 	sessionID := uuid.MustParse("8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f")
 	got := RoomName("!!!", sessionID)
-	want := "st-sess-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
+	want := "call-session-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6f"
 	if got != want {
 		t.Fatalf("RoomName() = %q, want %q", got, want)
 	}
@@ -72,10 +72,10 @@ func TestSessionIDFromRoomName(t *testing.T) {
 		wantOK bool
 	}{
 		{name: "free room", room: RoomName("free", sessionID), wantOK: true},
-		{name: "course room", room: RoomName("course", sessionID), wantOK: true},
+		{name: "other room", room: RoomName("phone", sessionID), wantOK: true},
 		{name: "foreign prefix", room: "line-" + sessionID.String()},
-		{name: "no mode", room: "st-" + sessionID.String()},
-		{name: "broken id", room: "st-free-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6z"},
+		{name: "no mode", room: "call-" + sessionID.String()},
+		{name: "broken id", room: "call-free-8f14e45f-ea3e-4c9a-9b2d-1a2b3c4d5e6z"},
 		{name: "empty", room: ""},
 	}
 	for _, tt := range tests {

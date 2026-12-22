@@ -5,8 +5,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/todo/sales-trainer/libs/ddd"
-	"github.com/todo/sales-trainer/libs/realtimevoice"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 const maxAgentDispatchMetadataBytes = 512
@@ -19,16 +18,13 @@ type AgentDispatchMetadata struct {
 
 func (m AgentDispatchMetadata) Validate() error {
 	if _, err := uuid.Parse(m.SessionID); err != nil {
-		return fmt.Errorf("%w: session_id must be a uuid", ddd.ErrValidation)
+		return fmt.Errorf("%w: session_id must be a uuid", fault.ErrValidation)
 	}
 	if m.Model == "" {
-		return fmt.Errorf("%w: model is required", ddd.ErrValidation)
+		return fmt.Errorf("%w: model is required", fault.ErrValidation)
 	}
 	if m.Voice == "" {
-		return fmt.Errorf("%w: voice is required", ddd.ErrValidation)
-	}
-	if !realtimevoice.IsValid(m.Voice) {
-		return fmt.Errorf("%w: voice %q is not supported", ddd.ErrValidation, m.Voice)
+		return fmt.Errorf("%w: voice is required", fault.ErrValidation)
 	}
 	return nil
 }
@@ -42,7 +38,7 @@ func (m AgentDispatchMetadata) Encode() (string, error) {
 		return "", fmt.Errorf("encode agent dispatch metadata: %w", err)
 	}
 	if len(raw) > maxAgentDispatchMetadataBytes {
-		return "", fmt.Errorf("%w: agent dispatch metadata exceeds %d bytes", ddd.ErrValidation, maxAgentDispatchMetadataBytes)
+		return "", fmt.Errorf("%w: agent dispatch metadata exceeds %d bytes", fault.ErrValidation, maxAgentDispatchMetadataBytes)
 	}
 	return string(raw), nil
 }

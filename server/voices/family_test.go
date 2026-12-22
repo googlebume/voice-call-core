@@ -1,4 +1,4 @@
-package realtimevoice
+package voices
 
 import (
 	"errors"
@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/aimodel"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 func TestFamilyOf(t *testing.T) {
@@ -36,7 +36,7 @@ func TestFamilyOf(t *testing.T) {
 		})
 	}
 
-	if _, err := FamilyOf("anthropic", "x"); !errors.Is(err, ddd.ErrValidation) {
+	if _, err := FamilyOf("anthropic", "x"); !errors.Is(err, fault.ErrValidation) {
 		t.Fatalf("FamilyOf(unknown provider) err = %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestEnsureAvailableListsVoices(t *testing.T) {
 		t.Fatalf("EnsureAvailable(marin): %v", err)
 	}
 	err := EnsureAvailable("alloy", available)
-	if !errors.Is(err, ddd.ErrValidation) {
+	if !errors.Is(err, fault.ErrValidation) {
 		t.Fatalf("EnsureAvailable(alloy) err = %v, want validation", err)
 	}
 	if !strings.Contains(err.Error(), "marin, cedar, beacon, cinder, stone, vesper") {

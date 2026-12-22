@@ -1,11 +1,11 @@
-package realtimevoice
+package voices
 
 import (
 	"errors"
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/aimodel"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 func TestParseAcceptsEverySupportedVoice(t *testing.T) {
@@ -38,7 +38,7 @@ func TestParseRejectsUnknownVoice(t *testing.T) {
 	t.Parallel()
 
 	for _, value := range []string{"", "nova", "MARIN", "marin2"} {
-		if _, err := Parse(value); !errors.Is(err, ddd.ErrValidation) {
+		if _, err := Parse(value); !errors.Is(err, fault.ErrValidation) {
 			t.Fatalf("Parse(%q) err = %v, want validation error", value, err)
 		}
 	}
@@ -103,7 +103,7 @@ func TestProviderOfMatchesCatalogSplit(t *testing.T) {
 func TestProviderOfRejectsUnknownVoice(t *testing.T) {
 	t.Parallel()
 
-	if _, err := ProviderOf("nova"); !errors.Is(err, ddd.ErrValidation) {
+	if _, err := ProviderOf("nova"); !errors.Is(err, fault.ErrValidation) {
 		t.Fatalf("ProviderOf(%q) err = %v, want validation error", "nova", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestToneOfCoversEveryVoice(t *testing.T) {
 func TestToneOfRejectsUnknownVoice(t *testing.T) {
 	t.Parallel()
 
-	if _, err := ToneOf("nova"); !errors.Is(err, ddd.ErrValidation) {
+	if _, err := ToneOf("nova"); !errors.Is(err, fault.ErrValidation) {
 		t.Fatalf("ToneOf(%q) err = %v, want validation error", "nova", err)
 	}
 }
@@ -146,15 +146,5 @@ func TestByProviderPartitionsTheCatalog(t *testing.T) {
 		if err != nil || provider != aimodel.ProviderGemini {
 			t.Fatalf("ByProvider(gemini) returned %q with provider %q", voice, provider)
 		}
-	}
-}
-
-// TestCatalogSizeMatchesTsContract - розбіжність між Go і TS каталогом голосів
-// це баг (README, етап 01 §8): цей тест ловить дрейф довжини набору.
-func TestCatalogSizeMatchesTsContract(t *testing.T) {
-	t.Parallel()
-
-	if len(All()) != AllVoicesCount {
-		t.Fatalf("len(All()) = %d, want %d (packages/api-contracts/src/voice.ts REALTIME_VOICES)", len(All()), AllVoicesCount)
 	}
 }

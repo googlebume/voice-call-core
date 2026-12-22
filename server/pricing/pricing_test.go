@@ -3,8 +3,7 @@ package pricing
 import (
 	"testing"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/training/internal/domain/aiusage"
+	"github.com/googlebume/voice-call-core/server/aimodel"
 )
 
 func TestParseCachedInputAudioDefaultsToZero(t *testing.T) {
@@ -14,7 +13,7 @@ func TestParseCachedInputAudioDefaultsToZero(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	price := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-realtime-2"}]
+	price := book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-realtime-2"}]
 	if price.CachedInputAudio != 0 {
 		t.Fatalf("CachedInputAudio = %v, want 0 when absent from JSON", price.CachedInputAudio)
 	}
@@ -27,7 +26,7 @@ func TestParseCachedInputAudioField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	price := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-realtime-2"}]
+	price := book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-realtime-2"}]
 	if price.CachedInputAudio != 0.5 {
 		t.Fatalf("CachedInputAudio = %v, want 0.5", price.CachedInputAudio)
 	}
@@ -45,10 +44,10 @@ func TestLoadEnvOverrideReplacesBook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if _, ok := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "env-only-model"}]; !ok {
+	if _, ok := book[Key{Provider: aimodel.ProviderOpenAI, Model: "env-only-model"}]; !ok {
 		t.Fatal("env override must replace embedded book")
 	}
-	if _, ok := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}]; ok {
+	if _, ok := book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}]; ok {
 		t.Fatal("env override must not keep embedded models")
 	}
 }
@@ -63,20 +62,20 @@ func TestEmbeddedRealtimeVoicePrices(t *testing.T) {
 		name     string
 		provider aimodel.Provider
 		model    string
-		want     aiusage.Price
+		want     Price
 	}{
-		{"gpt-realtime-2.1", aimodel.ProviderOpenAI, "gpt-realtime-2.1", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 24, OutputAudio: 64}},
-		{"gpt-realtime-2.1-mini", aimodel.ProviderOpenAI, "gpt-realtime-2.1-mini", aiusage.Price{Input: 0.6, CachedInput: 0.06, InputAudio: 10, CachedInputAudio: 0.3, Output: 2.4, OutputAudio: 20}},
-		{"gpt-realtime", aimodel.ProviderOpenAI, "gpt-realtime", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
-		{"gpt-realtime-1.5", aimodel.ProviderOpenAI, "gpt-realtime-1.5", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
-		{"gpt-realtime snapshot", aimodel.ProviderOpenAI, "gpt-realtime-2025-08-28", aiusage.Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
-		{"gpt-6-luna", aimodel.ProviderOpenAI, "gpt-6-luna", aiusage.Price{Input: 0.1, CachedInput: 0.01, Output: 0.5, WebSearchPerCall: 0.01, HasWebSearchPerCall: true}},
-		{"gpt-live-1 per minute", aimodel.ProviderOpenAI, "gpt-live-1", aiusage.Price{AudioPerMinute: 0.05, HasAudioPerMinute: true}},
-		{"gpt-5.6-luna live backend", aimodel.ProviderOpenAI, "gpt-5.6-luna", aiusage.Price{Input: 0.2, CachedInput: 0.02, Output: 1.2, WebSearchPerCall: 0.01, HasWebSearchPerCall: true}},
-		{"gemini-3.8-live", aimodel.ProviderGemini, "gemini-3.8-live", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
-		{"gemini-3.8-live-extended-thinking", aimodel.ProviderGemini, "gemini-3.8-live-extended-thinking", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
-		{"gemini-3.1-flash-live-preview", aimodel.ProviderGemini, "gemini-3.1-flash-live-preview", aiusage.Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
-		{"gemini-2.5-flash-native-audio-preview-12-2025", aimodel.ProviderGemini, "gemini-2.5-flash-native-audio-preview-12-2025", aiusage.Price{Input: 0.5, InputAudio: 3, Output: 2, OutputAudio: 12}},
+		{"gpt-realtime-2.1", aimodel.ProviderOpenAI, "gpt-realtime-2.1", Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 24, OutputAudio: 64}},
+		{"gpt-realtime-2.1-mini", aimodel.ProviderOpenAI, "gpt-realtime-2.1-mini", Price{Input: 0.6, CachedInput: 0.06, InputAudio: 10, CachedInputAudio: 0.3, Output: 2.4, OutputAudio: 20}},
+		{"gpt-realtime", aimodel.ProviderOpenAI, "gpt-realtime", Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-realtime-1.5", aimodel.ProviderOpenAI, "gpt-realtime-1.5", Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-realtime snapshot", aimodel.ProviderOpenAI, "gpt-realtime-2025-08-28", Price{Input: 4, CachedInput: 0.4, InputAudio: 32, CachedInputAudio: 0.4, Output: 16, OutputAudio: 64}},
+		{"gpt-6-luna", aimodel.ProviderOpenAI, "gpt-6-luna", Price{Input: 0.1, CachedInput: 0.01, Output: 0.5, WebSearchPerCall: 0.01, HasWebSearchPerCall: true}},
+		{"gpt-live-1 per minute", aimodel.ProviderOpenAI, "gpt-live-1", Price{AudioPerMinute: 0.05, HasAudioPerMinute: true}},
+		{"gpt-5.6-luna live backend", aimodel.ProviderOpenAI, "gpt-5.6-luna", Price{Input: 0.2, CachedInput: 0.02, Output: 1.2, WebSearchPerCall: 0.01, HasWebSearchPerCall: true}},
+		{"gemini-3.8-live", aimodel.ProviderGemini, "gemini-3.8-live", Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-3.8-live-extended-thinking", aimodel.ProviderGemini, "gemini-3.8-live-extended-thinking", Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-3.1-flash-live-preview", aimodel.ProviderGemini, "gemini-3.1-flash-live-preview", Price{Input: 0.75, InputAudio: 3, Output: 4.5, OutputAudio: 12}},
+		{"gemini-2.5-flash-native-audio-preview-12-2025", aimodel.ProviderGemini, "gemini-2.5-flash-native-audio-preview-12-2025", Price{Input: 0.5, InputAudio: 3, Output: 2, OutputAudio: 12}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,11 +95,11 @@ func TestParseAudioPerMinute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	live := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-live-1"}]
+	live := book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-live-1"}]
 	if !live.HasAudioPerMinute || live.AudioPerMinute != 0.05 {
 		t.Fatalf("gpt-live-1 = %+v, want 0.05 per minute", live)
 	}
-	if book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}].HasAudioPerMinute {
+	if book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}].HasAudioPerMinute {
 		t.Fatal("a token-only price must not have a per-minute tariff")
 	}
 	if _, err := Parse([]byte(`[{"provider":"openai","model":"gpt-live-1","audio_per_minute":-1}]`)); err == nil {
@@ -113,11 +112,11 @@ func TestParseWebSearchPerCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	mini := book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}]
+	mini := book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-5-mini"}]
 	if !mini.HasWebSearchPerCall || mini.WebSearchPerCall != 0.01 {
 		t.Fatalf("gpt-5-mini = %+v, want 0.01 per web search call", mini)
 	}
-	if book[aiusage.PriceKey{Provider: aimodel.ProviderOpenAI, Model: "gpt-4o-mini"}].HasWebSearchPerCall {
+	if book[Key{Provider: aimodel.ProviderOpenAI, Model: "gpt-4o-mini"}].HasWebSearchPerCall {
 		t.Fatal("a price without web_search_per_call must not have a web search tariff")
 	}
 	if _, err := Parse([]byte(`[{"provider":"openai","model":"gpt-5-mini","web_search_per_call":-0.01}]`)); err == nil {
@@ -125,7 +124,7 @@ func TestParseWebSearchPerCall(t *testing.T) {
 	}
 }
 
-func TestEmbeddedCourseGenerationDefaultHasWebSearchPrice(t *testing.T) {
+func TestEmbeddedBookHasWebSearchPrice(t *testing.T) {
 	t.Setenv("AI_MODEL_PRICES", "")
 	book, err := Load()
 	if err != nil {

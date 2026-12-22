@@ -1,12 +1,12 @@
-package realtimevoice
+package voices
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/todo/sales-trainer/libs/aimodel"
-	"github.com/todo/sales-trainer/libs/ddd"
+	"github.com/googlebume/voice-call-core/server/aimodel"
+	"github.com/googlebume/voice-call-core/server/fault"
 )
 
 type Voice string
@@ -23,7 +23,7 @@ const (
 	Marin   Voice = "marin"
 	Cedar   Voice = "cedar"
 
-	// Голоси лише GPT-Live (gpt-live-*); стать OpenAI не документує, тому тон нейтральний.
+	// GPT-Live only (gpt-live-*); OpenAI does not document their gender, so the tone is neutral.
 	Beacon Voice = "beacon"
 	Cinder Voice = "cinder"
 	Stone  Voice = "stone"
@@ -39,11 +39,10 @@ const (
 	Orus   Voice = "Orus"
 )
 
-// Default лишається OpenAI-голосом - чистий стенд без налаштувань поводиться,
-// як і до появи Gemini.
+// Default is used when a session names no voice.
 const Default = Marin
 
-// Tone - стать голосу для групування у VoicePicker (README Р7).
+// Tone groups voices for a picker and drives the fallback in CompatibleVoice.
 type Tone string
 
 const (
@@ -58,9 +57,7 @@ var all = []Voice{
 	Zephyr, Kore, Leda, Aoede, Puck, Charon, Fenrir, Orus,
 }
 
-// AllVoicesCount - кількість голосів у каталозі; той самий контракт, що й
-// packages/api-contracts/src/voice.ts REALTIME_VOICES. Розбіжність - баг,
-// зафіксовано TestCatalogSizeMatchesTsContract.
+// AllVoicesCount is the catalog size.
 const AllVoicesCount = 22
 
 var voiceProvider = map[Voice]aimodel.Provider{
@@ -124,7 +121,7 @@ func IsValid(value string) bool {
 func Parse(value string) (Voice, error) {
 	trimmed := strings.TrimSpace(value)
 	if !IsValid(trimmed) {
-		return "", fmt.Errorf("%w: %q is not a supported realtime voice", ddd.ErrValidation, value)
+		return "", fmt.Errorf("%w: %q is not a supported realtime voice", fault.ErrValidation, value)
 	}
 	return Voice(trimmed), nil
 }
@@ -133,12 +130,11 @@ func (v Voice) String() string {
 	return string(v)
 }
 
-// ProviderOf - провайдер realtime-сесії, у якій цей голос доступний. Саме він
-// визначає, на якому провайдері піде розмова (README Р4).
+// ProviderOf returns the provider whose realtime sessions speak with this voice.
 func ProviderOf(voice Voice) (aimodel.Provider, error) {
 	provider, ok := voiceProvider[voice]
 	if !ok {
-		return "", fmt.Errorf("%w: %q is not a supported realtime voice", ddd.ErrValidation, voice)
+		return "", fmt.Errorf("%w: %q is not a supported realtime voice", fault.ErrValidation, voice)
 	}
 	return provider, nil
 }
@@ -146,12 +142,12 @@ func ProviderOf(voice Voice) (aimodel.Provider, error) {
 func ToneOf(voice Voice) (Tone, error) {
 	tone, ok := voiceTone[voice]
 	if !ok {
-		return "", fmt.Errorf("%w: %q is not a supported realtime voice", ddd.ErrValidation, voice)
+		return "", fmt.Errorf("%w: %q is not a supported realtime voice", fault.ErrValidation, voice)
 	}
 	return tone, nil
 }
 
-// ByProvider - голоси одного провайдера, у порядку каталогу.
+// ByProvider lists the voices of one provider in catalog order.
 func ByProvider(provider aimodel.Provider) []Voice {
 	matched := make([]Voice, 0, len(all))
 	for _, voice := range all {

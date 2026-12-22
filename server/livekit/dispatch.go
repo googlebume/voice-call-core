@@ -12,16 +12,15 @@ import (
 	lkproto "github.com/livekit/protocol/livekit"
 )
 
-// Агент диспатчиться двома різними шляхами, і плутати їх не можна.
+// The agent is dispatched in two ways.
 //
-// Звичайний старт: у токені лежить RoomConfiguration з Agents, і LiveKit піднімає джоб, коли
-// СТВОРЮЄ кімнату під перший join. Ключове слово - створює: для кімнати, яка вже існує, цей
-// блок токена не робить нічого.
+// A first join carries RoomConfiguration.Agents in the token, and LiveKit starts the job when it
+// CREATES the room. For a room that already exists that part of the token does nothing.
 //
-// Саме сюди потрапляє повернення до перерваної розмови. Менеджер вийшов, агент завершив джоб,
-// але кімната живе ще LIVEKIT_ROOM_EMPTY_TIMEOUT (60 с). Повернувшись у це вікно, браузер
-// заходить у стару кімнату - і жодного агента там не з'являється: людина бачить порожній
-// екран дзвінка, де ніхто не говорить. Тому повернення диспатчить агента явно, цим клієнтом.
+// A person who comes back to an interrupted talk usually lands in such a room: the agent has left,
+// but the room lives on for LIVEKIT_ROOM_EMPTY_TIMEOUT. So a return dispatches the agent
+// explicitly, with this client, and its token has no Agents (IssueTokenParams.SkipAgentDispatch).
+// Phone calls are always dispatched explicitly.
 var ErrDispatchUnavailable = errors.New("livekit agent dispatch unavailable")
 
 type DispatchInput struct {
@@ -32,7 +31,7 @@ type DispatchInput struct {
 }
 
 type AgentDispatcher interface {
-	// Dispatch піднімає агента в кімнаті незалежно від того, існує вона вже чи ні.
+	// Dispatch brings the agent into the room whether or not the room already exists.
 	Dispatch(ctx context.Context, in DispatchInput) error
 }
 
@@ -82,8 +81,7 @@ func (d *LiveKitAgentDispatcher) Dispatch(ctx context.Context, in DispatchInput)
 		return fmt.Errorf("encode dispatch metadata: %w", err)
 	}
 
-	// Грант RoomAdmin у LiveKit іменний: без назви кімнати виклик відхиляється як
-	// "permissions denied", тому токен мінтиться під конкретну кімнату на кожен диспатч.
+	// A RoomAdmin grant is bound to a room name; without it LiveKit answers "permissions denied".
 	client := lkproto.NewAgentDispatchServiceProtobufClient(d.baseURL, &dispatchAuthInjector{
 		inner:     d.transport,
 		apiKey:    d.apiKey,
@@ -113,8 +111,6 @@ type dispatchAuthInjector struct {
 }
 
 func (a *dispatchAuthInjector) Do(req *http.Request) (*http.Response, error) {
-	// Диспатч агента - адмінська операція над кімнатою, тому грант саме RoomAdmin, а не
-	// RoomRecord, яким ходить егрес.
 	token, err := auth.NewAccessToken(a.apiKey, a.apiSecret).
 		SetValidFor(a.ttl).
 		SetVideoGrant(&auth.VideoGrant{RoomAdmin: true, RoomCreate: true, Room: a.room}).
