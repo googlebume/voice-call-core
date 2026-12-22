@@ -105,7 +105,7 @@ describe('SpeechGate', () => {
         expect(gate.isEnabled()).toBe(false)
     })
 
-    test('keeps the manager audible once it has failed open', () => {
+    test('keeps the user audible once it has failed open', () => {
         const now = { value: 1_000 }
         const gate = gateAt(now)
         now.value = 1_000 + GATE_WATCHDOG_MS

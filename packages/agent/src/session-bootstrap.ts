@@ -8,7 +8,7 @@ import {
     fetchSessionConfig,
     reportEvent,
     type AgentSessionConfig,
-    voiceOrchHost,
+    coreHost,
 } from './session-config.js'
 
 interface SessionBootstrapOptions {
@@ -30,7 +30,7 @@ export async function loadSessionConfigOrStop(
         log.error('failed to fetch agent-config', {
             session_id: options.sessionId,
             room: options.roomName,
-            voice_orch: voiceOrchHost(options.config.voiceOrchUrl),
+            voice_core: coreHost(options.config.coreUrl),
             error: err instanceof Error ? err.message : String(err),
         })
         const publisher = new Publisher(options.ctx.room, Date.now(), options.sessionId)

@@ -7,7 +7,7 @@ export const LOCAL_INFERENCE_PRELOAD_ENV = 'LIVEKIT_AGENTS_PRELOAD_LOCAL_INFEREN
  * Every voice model here detects turns on the provider side, so the SDK's bundled local end-of-turn
  * model is never asked for anything. Preloaded, it keeps ~245 MB resident in the inference process
  * the worker forks at boot; inside the worker's memory limit that left a live call thrashing for
- * seconds - the opening line came out after the manager had hung up - until the kernel OOM-killed
+ * seconds - the opening line came out after the user had hung up - until the kernel OOM-killed
  * the process. An explicit value in the environment still wins.
  */
 export function skipLocalInferencePreload(env: NodeJS.ProcessEnv): void {

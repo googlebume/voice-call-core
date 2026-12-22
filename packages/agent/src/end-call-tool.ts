@@ -1,16 +1,18 @@
 import { llm, voice } from '@livekit/agents'
 import { z } from 'zod'
 import type { HangupRequest } from './early-hangup.js'
-import type { AuthoringEndCallOutcome, EndCallOutcome, TrainingEndCallOutcome } from './end-marker.js'
+import { endCallOutcomesFor, type EndCallOutcome, type OutcomeOption } from './end-marker.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log } from './logger.js'
-import type { SessionMode } from './session-config.js'
+import { resolvePrompt, type SessionProfile } from './prompts.js'
 
 export interface EndCallToolOptions {
     sessionId: string
     locale?: AgentLocale
-    /** Picks the outcomes the model may end with; an authoring interview has its own two. */
-    mode?: SessionMode
+    /** Picks the outcomes the model may end with; an interview has its own two. */
+    profile?: SessionProfile
+    /** The host's own outcomes; empty means the defaults of the profile. */
+    outcomes?: readonly OutcomeOption[]
     /**
      * Answers whether the call actually ends. A hangup called before the call's hard floor is
      * turned down, and the model has to learn that from the tool result - otherwise it says
@@ -27,9 +29,9 @@ const END_CALL_DESCRIPTION =
     'the function name, its arguments or any other marker - the other person cannot hear or ' +
     'see it.'
 
-// Delivered when the manager talked over the goodbye. That is the norm when the
-// call ends over an insult: the manager keeps going, the VAD cuts the client off
-// mid-word, and the last thing the manager hears is half a sentence.
+// Delivered when the user talked over the goodbye. That is the norm when the
+// call ends over an insult: the user keeps going, the VAD cuts the agent off
+// mid-word, and the last thing the user hears is half a sentence.
 export const UNFINISHED_CLOSING_INSTRUCTIONS: Record<AgentLocale, string> = {
     uk:
         'Тебе перебили посеред прощання. Договори його: одне коротке речення у своїй ролі, ' +
@@ -57,8 +59,8 @@ export const UNFINISHED_CLOSING_INSTRUCTIONS: Record<AgentLocale, string> = {
         'palabras de servicio, marcadores o código en voz alta.',
 }
 
-// Returned to the model when the hangup is refused. Phrased as the client's own situation, not
-// as a rule from the platform: the client must never tell the manager it "cannot" hang up.
+// Returned to the model when the hangup is refused. Phrased as the agent's own situation, not
+// as a rule from the platform: the agent must never tell the user it "cannot" hang up.
 export const HANGUP_DEFERRED_REPLY: Record<AgentLocale, string> = {
     uk:
         'Дзвінок НЕ завершено - розмова триває. Не прощайся вдруге і не повторюй попередню репліку: ' +
@@ -84,24 +86,14 @@ export const HANGUP_DEFERRED_REPLY: Record<AgentLocale, string> = {
 // the hangup still has to happen.
 const PLAYOUT_TIMEOUT_MS = 20_000
 
-const trainingOutcomeSchema = z
-    .enum(['deal', 'refusal', 'timeout'])
-    .describe(
-        'Why the call ends. deal: agreement (домовленість, Einigung, acuerdo, accord, accordo). ' +
-            'refusal: refusal or rudeness (відмова, Ablehnung, rechazo, refus, rifiuto). ' +
-            'timeout: time ran out (час вийшов, Zeit abgelaufen, tiempo agotado, temps écoulé, tempo scaduto).',
-    )
-
-const authoringOutcomeSchema = z
-    .enum(['brief_ready', 'not_enough_data'])
-    .describe(
-        'Why the interview ends. brief_ready: enough was said to draft the course, the product is named ' +
-            '(бриф готовий, Briefing fertig, resumen listo, brief prêt, brief pronto). ' +
-            'not_enough_data: too little was said or no product was named ' +
-            '(замало даних, zu wenig Angaben, datos insuficientes, données insuffisantes, dati insufficienti).',
-    )
-
-export type EndCallToolOutcome = TrainingEndCallOutcome | AuthoringEndCallOutcome
+// The enum keeps the model to the outcomes the session knows; the descriptions tell it when each applies.
+function outcomeSchema(outcomes: readonly OutcomeOption[]): z.ZodType<string> {
+    const ids = outcomes.map((outcome) => outcome.id)
+    const described = outcomes
+        .map((outcome) => (outcome.description === '' ? outcome.id : `${outcome.id}: ${outcome.description}`))
+        .join('. ')
+    return z.enum(ids as [string, ...string[]]).describe(`Why the call ends. ${described}.`)
+}
 
 async function playedOut(playout: Promise<void>, sessionId: string, stage: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -130,21 +122,30 @@ async function playedOut(playout: Promise<void>, sessionId: string, stage: strin
 
 export function createEndCallTool(
     options: EndCallToolOptions,
-): llm.AnonFunctionTool<{ outcome: EndCallToolOutcome }, unknown, string> {
+): llm.AnonFunctionTool<{ outcome: string }, unknown, string> {
     const locale = options.locale ?? AGENT_LOCALE_DEFAULT
-    const unfinishedInstructions =
-        UNFINISHED_CLOSING_INSTRUCTIONS[locale] ?? UNFINISHED_CLOSING_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]
-    const hangupDeferredReply =
-        HANGUP_DEFERRED_REPLY[locale] ?? HANGUP_DEFERRED_REPLY[AGENT_LOCALE_DEFAULT]
+    const profile = options.profile ?? 'counterpart'
+    const unfinishedInstructions = resolvePrompt(
+        'unfinishedFarewell',
+        UNFINISHED_CLOSING_INSTRUCTIONS[locale] ?? UNFINISHED_CLOSING_INSTRUCTIONS[AGENT_LOCALE_DEFAULT],
+        { profile, locale },
+    )
+    const hangupDeferredReply = resolvePrompt(
+        'hangupDeferred',
+        profile === 'counterpart'
+            ? (HANGUP_DEFERRED_REPLY[locale] ?? HANGUP_DEFERRED_REPLY[AGENT_LOCALE_DEFAULT])
+            : 'The call is NOT ended - the conversation continues. Do not say goodbye again: go on helping the person.',
+        { profile, locale },
+    )
 
     return llm.tool({
         description: END_CALL_DESCRIPTION,
         parameters: z.object({
-            outcome: options.mode === 'authoring' ? authoringOutcomeSchema : trainingOutcomeSchema,
+            outcome: outcomeSchema(endCallOutcomesFor(profile, options.outcomes)),
         }),
         execute: async ({ outcome }, { ctx }) => {
             // The model calls this in the same turn as its goodbye, so that goodbye is
-            // still playing right now. Hanging up here would cut the client off mid-word.
+            // still playing right now. Hanging up here would cut the agent off mid-word.
             await playedOut(ctx.waitForPlayout(), options.sessionId, 'farewell')
 
             if (

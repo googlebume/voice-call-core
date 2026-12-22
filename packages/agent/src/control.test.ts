@@ -9,7 +9,7 @@ import type { WorkerConfig } from './config.js'
  */
 
 const workerConfig = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'x'.repeat(32),
 } as WorkerConfig
 
@@ -68,7 +68,7 @@ function buildHandler(options: HandlerOptions = {}): { control: ControlHandler; 
             endedCalls += 1
         },
         onDetached: () => undefined,
-        managerLeftRetry: { backoffMs: [1, 1, 1] },
+        userLeftRetry: { backoffMs: [1, 1, 1] },
     })
 
     return {
@@ -92,16 +92,16 @@ async function flush(): Promise<void> {
 }
 
 describe('ControlHandler.detachSession', () => {
-    test('reports that the manager left and never ends the session', async () => {
+    test('reports that the user left and never ends the session', async () => {
         const handler = buildHandler()
 
         handler.control.detachSession()
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left'])
         expect(handler.recorded.published).toEqual([])
         expect(handler.endedCalls).toBe(0)
-        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.shutdowns).toEqual(['user_left'])
     })
 
     test('a second detach is a no-op', async () => {
@@ -111,7 +111,7 @@ describe('ControlHandler.detachSession', () => {
         handler.control.detachSession()
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left'])
     })
 
     test('a detached session refuses a later endSession', async () => {
@@ -122,7 +122,7 @@ describe('ControlHandler.detachSession', () => {
         handler.control.endSession('user_hangup')
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left'])
         expect(handler.recorded.published).toEqual([])
     })
 })
@@ -141,10 +141,10 @@ describe('ControlHandler.endSession', () => {
 })
 
 describe('ControlHandler delivery of the last reports', () => {
-    test('retries manager_left after an outage and only then leaves the job', async () => {
+    test('retries user_left after an outage and only then leaves the job', async () => {
         const handler = buildHandler({
             respond: (event, attempt) =>
-                event === 'manager_left' && attempt === 1
+                event === 'user_left' && attempt === 1
                     ? new Response('{}', { status: 503 })
                     : new Response('{}', { status: 200 }),
         })
@@ -152,12 +152,12 @@ describe('ControlHandler delivery of the last reports', () => {
         handler.control.detachSession()
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left', 'manager_left'])
-        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left', 'user_left'])
+        expect(handler.recorded.shutdowns).toEqual(['user_left'])
         expect(handler.recorded.published).toEqual([])
     })
 
-    test('retries manager_left on rate limiting and network errors, at most three times', async () => {
+    test('retries user_left on rate limiting and network errors, at most three times', async () => {
         const handler = buildHandler({
             respond: (_event, attempt) => {
                 if (attempt === 1) {
@@ -170,21 +170,21 @@ describe('ControlHandler delivery of the last reports', () => {
         handler.control.detachSession()
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left', 'manager_left', 'manager_left', 'manager_left'])
-        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left', 'user_left', 'user_left', 'user_left'])
+        expect(handler.recorded.shutdowns).toEqual(['user_left'])
     })
 
-    test('does not retry manager_left the orchestrator rejected', async () => {
+    test('does not retry user_left the server rejected', async () => {
         const handler = buildHandler({ respond: () => new Response('{}', { status: 400 }) })
 
         handler.control.detachSession()
         await flush()
 
-        expect(handler.recorded.events).toEqual(['manager_left'])
-        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left'])
+        expect(handler.recorded.shutdowns).toEqual(['user_left'])
     })
 
-    test('sends manager_left only after the turns in flight', async () => {
+    test('sends user_left only after the turns in flight', async () => {
         let releaseTurns: () => void = () => undefined
         const turns = new Promise<void>((resolve) => {
             releaseTurns = resolve
@@ -197,8 +197,8 @@ describe('ControlHandler delivery of the last reports', () => {
 
         releaseTurns()
         await flush()
-        expect(handler.recorded.events).toEqual(['manager_left'])
-        expect(handler.recorded.shutdowns).toEqual(['manager_left'])
+        expect(handler.recorded.events).toEqual(['user_left'])
+        expect(handler.recorded.shutdowns).toEqual(['user_left'])
     })
 
     test('sends ended only after the turns in flight', async () => {
@@ -232,7 +232,7 @@ describe('ControlHandler delivery of the last reports', () => {
 })
 
 describe('ControlHandler after an unrecoverable realtime error', () => {
-    test('the error end is the only end the browser and the orchestrator see', async () => {
+    test('the error end is the only end the browser and the server see', async () => {
         const handler = buildHandler()
 
         handler.control.endSession('error')

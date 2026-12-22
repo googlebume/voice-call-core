@@ -3,9 +3,9 @@ import { reportSessionStarted } from './call-runtime.js'
 import type { WorkerConfig } from './config.js'
 import { runLineCheck } from './line-check.js'
 import { log } from './logger.js'
-import { lineCheckInstruction } from './phone.js'
+import { lineCheckInstruction, lineCheckSentence } from './phone.js'
 import { createPhoneLineHangup } from './phone-runtime.js'
-import { MANAGER_RELOAD_INPUT_OPTIONS } from './presence.js'
+import { USER_RELOAD_INPUT_OPTIONS } from './presence.js'
 import { Publisher } from './publisher.js'
 import { createRealtimeSession } from './realtime-model.js'
 import { reportEvent, type AgentSessionConfig } from './session-config.js'
@@ -71,7 +71,7 @@ export async function runLineCheckJob(options: LineCheckJobOptions): Promise<voi
         await session.start({
             agent: new voice.Agent({ instructions }),
             room: ctx.room,
-            inputOptions: { ...MANAGER_RELOAD_INPUT_OPTIONS },
+            inputOptions: { ...USER_RELOAD_INPUT_OPTIONS },
         })
         await ctx.connect()
         await runLineCheck({
@@ -81,6 +81,7 @@ export async function runLineCheckJob(options: LineCheckJobOptions): Promise<voi
                     shouldContinue: () => !ended,
                 })
             },
+            sentence: lineCheckSentence(options.sessionConfig.locale),
             say: (sentence) =>
                 controller.prompt(lineCheckInstruction(sentence), {
                     allowInterruptions: false,

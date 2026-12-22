@@ -1,3 +1,4 @@
+import { resolvePrompt, type SessionProfile } from './prompts.js'
 import type { AgentLocale } from './locale.js'
 
 /**
@@ -32,12 +33,12 @@ const TRANSCRIPTION_LANGUAGE: Record<AgentLocale, string> = {
  * "домальовування" слів у тиші.
  */
 const TRANSCRIPTION_PROMPT: Record<AgentLocale, string> = {
-    uk: 'Телефонна розмова менеджера з продажу та клієнта українською мовою. Записуй дослівно українською кирилицею.',
-    en: 'A sales call between a sales manager and a client in English. Transcribe verbatim in English using the Latin alphabet.',
-    fr: 'Un appel commercial entre un commercial et un client en français. Transcris mot à mot en français avec l’alphabet latin.',
-    de: 'Ein Verkaufsgespräch zwischen einem Vertriebsmitarbeiter und einem Kunden auf Deutsch. Transkribiere wörtlich auf Deutsch in lateinischer Schrift.',
-    it: 'Una telefonata di vendita tra un venditore e un cliente in italiano. Trascrivi alla lettera in italiano con l’alfabeto latino.',
-    es: 'Una llamada de ventas entre un comercial y un cliente en español. Transcribe literalmente en español con el alfabeto latino.',
+    uk: 'Телефонна розмова двох людей українською мовою. Записуй дослівно українською кирилицею.',
+    en: 'A phone conversation between two people in English. Transcribe verbatim in English using the Latin alphabet.',
+    fr: 'Une conversation téléphonique entre deux personnes en français. Transcris mot à mot en français avec l’alphabet latin.',
+    de: 'Ein Telefongespräch zwischen zwei Personen auf Deutsch. Transkribiere wörtlich auf Deutsch in lateinischer Schrift.',
+    it: 'Una conversazione telefonica tra due persone in italiano. Trascrivi alla lettera in italiano con l’alfabeto latino.',
+    es: 'Una conversación telefónica entre dos personas en español. Transcribe literalmente en español con el alfabeto latino.',
 }
 
 export function transcriptionLanguage(locale: AgentLocale): string {
@@ -47,10 +48,11 @@ export function transcriptionLanguage(locale: AgentLocale): string {
 export function buildInputAudioTranscription(
     locale: AgentLocale,
     model: string,
+    profile: SessionProfile = 'assistant',
 ): InputAudioTranscription {
     return {
         model,
         language: TRANSCRIPTION_LANGUAGE[locale],
-        prompt: TRANSCRIPTION_PROMPT[locale],
+        prompt: resolvePrompt('transcription', TRANSCRIPTION_PROMPT[locale], { profile, locale }),
     }
 }

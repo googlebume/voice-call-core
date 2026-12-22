@@ -1,13 +1,16 @@
 import { ParticipantKind } from '@livekit/rtc-node'
+import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
+import { resolvePrompt, type PromptContext } from './prompts.js'
 import { log, type LogFields } from './logger.js'
-import { isManagerParticipant, type ParticipantLike } from './presence.js'
+import { isUserParticipant, type ParticipantLike } from './presence.js'
 import { isGptLiveModel } from './realtime-capabilities.js'
-import type { RealtimeProvider } from './realtime-model.js'
 import {
     GREETING_MAX_ATTEMPTS,
+    PHONE_ANSWER_INSTRUCTION,
     PHONE_OPENING_INSTRUCTION,
 } from './runtime-constants.js'
-import type { AgentSessionConfig, SessionChannel } from './session-config.js'
+import { realtimeProviderFactory } from './providers.js'
+import type { AgentSessionConfig, CallDirection, SessionChannel } from './session-config.js'
 import type { PromptedSpeech, PromptSpeechController } from './speech-prompt.js'
 
 export const PHONE_LINE_SETTLE_MS = 300
@@ -17,7 +20,19 @@ export const PHONE_FIRST_LINE_MAX_HOLD_MS = 25_000
 // GREETING_RETRY_DELAY_MS does not apply. A prewarmed Gemini still took 6.9 s to answer the opening
 // on dev calls, and a retry at 6 s cannot be taken back: the model then spoke the opening twice.
 export const PHONE_FIRST_LINE_RETRY_MS = 10_000
-export const LINE_CHECK_SENTENCE = 'Це тестовий дзвінок платформи Переконай. Лінія працює. До побачення.'
+export const LINE_CHECK_SENTENCES: Record<AgentLocale, string> = {
+    uk: 'Це тестовий дзвінок. Лінія працює. До побачення.',
+    en: 'This is a test call. The line is working. Goodbye.',
+    fr: 'Ceci est un appel de test. La ligne fonctionne. Au revoir.',
+    de: 'Dies ist ein Testanruf. Die Leitung funktioniert. Auf Wiederhören.',
+    it: 'Questa è una chiamata di prova. La linea funziona. Arrivederci.',
+    es: 'Esta es una llamada de prueba. La línea funciona. Adiós.',
+}
+
+export function lineCheckSentence(locale: AgentLocale): string {
+    return resolvePrompt('lineCheck', LINE_CHECK_SENTENCES[locale], { profile: 'assistant', locale })
+}
+
 export const LINE_CHECK_END_DELAY_MS = 1_000
 export const LINE_CHECK_SPEECH_MAX_MS = 15_000
 export const SIP_CALL_STATUS_ATTRIBUTE = 'sip.callStatus'
@@ -34,7 +49,7 @@ export function acceptsControlMessages(channel: SessionChannel): boolean {
 
 export function isCalleeParticipant(participant: ParticipantLike, channel: SessionChannel): boolean {
     if (!isPhoneChannel(channel)) {
-        return isManagerParticipant(participant)
+        return isUserParticipant(participant)
     }
     return participant.info.kind === ParticipantKind.SIP
 }
@@ -49,7 +64,7 @@ export function isCallEnded(participant: ParticipantLike): boolean {
 }
 
 export function lineCheckInstruction(sentence: string): string {
-    return `Say exactly this sentence in Ukrainian, word for word, and nothing else: «${sentence}»`
+    return `Say exactly this sentence, word for word, in the language it is written in, and nothing else: «${sentence}»`
 }
 
 /**
@@ -57,15 +72,26 @@ export function lineCheckInstruction(sentence: string): string {
  * opened during ringing. GPT-Live bills every connected second and keeps connecting after the answer.
  */
 export function prewarmsRealtime(config: Pick<AgentSessionConfig, 'provider' | 'realtimeModel'>): boolean {
+    if (realtimeProviderFactory(config.provider) !== undefined) {
+        return false // nobody told us how the host's own provider is billed
+    }
     return config.provider === 'gemini' || !isGptLiveModel(config.realtimeModel)
 }
 
 /**
- * Asks for the opening line so that a callee's overlapping "Алло" cannot cut it short. The client
- * dialed, so it opens with who it is and why it calls, whatever the provider.
+ * Asks for the opening line so that the person's overlapping "Алло" cannot cut it short. An agent
+ * that dialed says who it is and why it calls; one that was called asks how it can help.
  */
-export function requestPhoneOpening(_provider: RealtimeProvider, prompt: PromptSpeechController['prompt']): PromptedSpeech {
-    return prompt(PHONE_OPENING_INSTRUCTION, { allowInterruptions: false })
+export function requestPhoneOpening(
+    prompt: PromptSpeechController['prompt'],
+    context: PromptContext = { profile: 'assistant', locale: AGENT_LOCALE_DEFAULT },
+    direction: CallDirection = 'outbound',
+): PromptedSpeech {
+    const text =
+        direction === 'inbound'
+            ? resolvePrompt('phoneAnswer', PHONE_ANSWER_INSTRUCTION, context)
+            : resolvePrompt('phoneOpening', PHONE_OPENING_INSTRUCTION, context)
+    return prompt(text, { allowInterruptions: false })
 }
 
 export interface PhoneFirstLineOptions {
@@ -218,7 +244,7 @@ export class PhoneTiming {
     }
 }
 
-export type ActiveCallWait = 'active' | 'room_closed' | 'shutdown'
+export type ActiveCallWait = 'active' | 'caller_left' | 'room_closed' | 'shutdown'
 
 export class ActiveCallWaiter {
     readonly result: Promise<ActiveCallWait>

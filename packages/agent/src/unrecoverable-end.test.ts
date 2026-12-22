@@ -10,7 +10,7 @@ function harness(options: { committed?: boolean; speakingTicks?: number } = {}) 
         commitHangup: () => {
             state.committed = true
         },
-        isClientSpeaking: () => ticks < (options.speakingTicks ?? 0),
+        isAgentSpeaking: () => ticks < (options.speakingTicks ?? 0),
         endSession: (reason) => {
             state.ended.push(reason)
         },
@@ -35,7 +35,7 @@ describe('createUnrecoverableEnd', () => {
         expect(unrecoverable.handled).toBe(true)
     })
 
-    test('commits the hangup before waiting out the client', async () => {
+    test('commits the hangup before waiting out the agent', async () => {
         const { state, unrecoverable } = harness({ speakingTicks: 3 })
         let committedBeforeEnd = false
 

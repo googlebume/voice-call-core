@@ -2,10 +2,10 @@ import { describe, expect, it } from 'bun:test'
 import { buildResumeChatContext } from './resume-context.js'
 
 describe('buildResumeChatContext', () => {
-    it('flips the transcript roles: the agent is the assistant, the manager is the user', () => {
+    it('flips the transcript roles: the agent is the assistant, the other person is the user', () => {
         const context = buildResumeChatContext([
-            { speaker: 'client', text: 'Слухаю вас' },
-            { speaker: 'manager', text: 'Добрий день' },
+            { speaker: 'agent', text: 'Слухаю вас' },
+            { speaker: 'user', text: 'Добрий день' },
         ])
 
         expect(context).not.toBeNull()
@@ -15,9 +15,9 @@ describe('buildResumeChatContext', () => {
 
     it('keeps the conversation in the order it happened', () => {
         const context = buildResumeChatContext([
-            { speaker: 'manager', text: 'Перше' },
-            { speaker: 'client', text: 'Друге' },
-            { speaker: 'manager', text: 'Третє' },
+            { speaker: 'user', text: 'Перше' },
+            { speaker: 'agent', text: 'Друге' },
+            { speaker: 'user', text: 'Третє' },
         ])
 
         const texts = context?.items.map((item) => ('textContent' in item ? item.textContent : ''))
@@ -26,6 +26,6 @@ describe('buildResumeChatContext', () => {
 
     it('returns null when there is nothing to remember', () => {
         expect(buildResumeChatContext([])).toBeNull()
-        expect(buildResumeChatContext([{ speaker: 'manager', text: '   ' }])).toBeNull()
+        expect(buildResumeChatContext([{ speaker: 'user', text: '   ' }])).toBeNull()
     })
 })

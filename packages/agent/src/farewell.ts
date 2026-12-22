@@ -39,7 +39,7 @@ export const FAREWELL_DICTIONARIES: Record<AgentLocale, FarewellDictionary> = {
             'на все добре',
             'гарного дня',
             'бувайте',
-            // The informal singular is what a rude or irritated client actually says on the phone.
+            // The informal singular is what a rude or irritated agent actually says on the phone.
             'бувай',
             'прощавай',
             'прощавайте',

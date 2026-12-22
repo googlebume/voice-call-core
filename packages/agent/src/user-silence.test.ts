@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { AGENT_LOCALES } from './locale.js'
 import {
-    MANAGER_SILENCE_TEXTS,
-    ManagerSilenceWatch,
-    managerSilenceEnd,
-    managerSilencePrompt,
-} from './manager-silence.js'
+    USER_SILENCE_TEXTS,
+    UserSilenceWatch,
+    userSilenceEnd,
+    userSilencePrompt,
+} from './user-silence.js'
 
 function clock(startMs: number): { now: () => number; advance: (ms: number) => void } {
     let current = startMs
@@ -17,11 +17,11 @@ function clock(startMs: number): { now: () => number; advance: (ms: number) => v
     }
 }
 
-function watch(time: { now: () => number }, maxPrompts = 2): ManagerSilenceWatch {
-    return new ManagerSilenceWatch({ silenceMs: 7_000, maxPrompts, now: time.now })
+function watch(time: { now: () => number }, maxPrompts = 2): UserSilenceWatch {
+    return new UserSilenceWatch({ silenceMs: 7_000, maxPrompts, now: time.now })
 }
 
-describe('ManagerSilenceWatch', () => {
+describe('UserSilenceWatch', () => {
     test('до armAfterAgentTurn завжди none', () => {
         const time = clock(0)
         const silence = watch(time)
@@ -68,13 +68,13 @@ describe('ManagerSilenceWatch', () => {
         expect(silence.check(false)).toEqual({ kind: 'none' })
     })
 
-    test('onManagerActivity після prompt(1) скидає лічильник', () => {
+    test('onUserActivity після prompt(1) скидає лічильник', () => {
         const time = clock(0)
         const silence = watch(time)
         silence.armAfterAgentTurn()
         time.advance(7_000)
         expect(silence.check(false)).toEqual({ kind: 'prompt', attempt: 1 })
-        silence.onManagerActivity()
+        silence.onUserActivity()
         expect(silence.attempts).toBe(0)
         time.advance(7_000)
         expect(silence.check(false)).toEqual({ kind: 'none' })
@@ -108,13 +108,13 @@ describe('ManagerSilenceWatch', () => {
         expect(silence.attempts).toBe(1)
     })
 
-    test('markDelivered після репліки менеджера не перезапускає відлік', () => {
+    test('markDelivered після репліки співрозмовника не перезапускає відлік', () => {
         const time = clock(0)
         const silence = watch(time)
         silence.armAfterAgentTurn()
         time.advance(7_000)
         expect(silence.check(false)).toEqual({ kind: 'prompt', attempt: 1 })
-        silence.onManagerActivity()
+        silence.onUserActivity()
         silence.markDelivered()
         time.advance(60_000)
         expect(silence.check(false)).toEqual({ kind: 'none' })
@@ -137,7 +137,7 @@ describe('ManagerSilenceWatch', () => {
         const time = clock(0)
         const silence = watch(time)
         silence.armAfterAgentTurn()
-        silence.onManagerActivity()
+        silence.onUserActivity()
         silence.restartAfterPause()
         time.advance(7_000)
         expect(silence.check(false)).toEqual({ kind: 'prompt', attempt: 1 })
@@ -212,18 +212,18 @@ describe('ManagerSilenceWatch', () => {
     })
 })
 
-describe('manager silence texts', () => {
+describe('user silence texts', () => {
     test('кожна локаль має 2 непорожні prompts і непорожній end', () => {
         for (const locale of AGENT_LOCALES) {
-            const texts = MANAGER_SILENCE_TEXTS[locale]
+            const texts = USER_SILENCE_TEXTS[locale]
             expect(texts.prompts.length).toBe(2)
             for (const text of texts.prompts) {
                 expect(text.trim().length).toBeGreaterThan(0)
             }
             expect(texts.end.trim().length).toBeGreaterThan(0)
-            expect(managerSilenceEnd(locale)).toBe(texts.end)
-            expect(managerSilencePrompt(locale, 1)).toBe(texts.prompts[0] ?? '')
-            expect(managerSilencePrompt(locale, 5)).toBe(texts.prompts[1] ?? '')
+            expect(userSilenceEnd(locale)).toBe(texts.end)
+            expect(userSilencePrompt(locale, 1)).toBe(texts.prompts[0] ?? '')
+            expect(userSilencePrompt(locale, 5)).toBe(texts.prompts[1] ?? '')
         }
     })
 })

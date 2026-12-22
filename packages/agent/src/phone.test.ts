@@ -1,13 +1,13 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { ParticipantKind, RoomEvent, type Room } from '@livekit/rtc-node'
-import { createOrchestratorDeadlineProbe, resolveAgentEndReason } from './call-runtime.js'
+import { createServerDeadlineProbe, resolveAgentEndReason } from './call-runtime.js'
 import type { WorkerConfig } from './config.js'
 import { ControlHandler, type ControlHandlerOptions } from './control.js'
 import { runLineCheck } from './line-check.js'
 import {
     LINE_CHECK_END_DELAY_MS,
-    LINE_CHECK_SENTENCE,
+    LINE_CHECK_SENTENCES,
     PHONE_FIRST_LINE_MAX_HOLD_MS,
     PHONE_FIRST_LINE_RETRY_MS,
     PHONE_LINE_SETTLE_MS,
@@ -29,7 +29,7 @@ import type { ParticipantLike } from './presence.js'
 import { parseAgentConfig, type SessionChannel } from './session-config.js'
 
 const workerConfig = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'x'.repeat(32),
     requestTimeoutMs: 1_000,
 } as WorkerConfig
@@ -295,8 +295,8 @@ describe('W06 and W07 first line (AC5, AC6)', () => {
             asked.push({ instruction, allowInterruptions: options.allowInterruptions })
             return new ServerInitiatedSpeech(1)
         }
-        requestPhoneOpening('openai', prompt)
-        requestPhoneOpening('gemini', prompt)
+        requestPhoneOpening(prompt)
+        requestPhoneOpening(prompt, { profile: 'interview', locale: 'uk' })
         expect(asked).toEqual([
             { instruction: PHONE_OPENING_INSTRUCTION, allowInterruptions: false },
             { instruction: PHONE_OPENING_INSTRUCTION, allowInterruptions: false },
@@ -429,7 +429,7 @@ describe('W08 callee hangup', () => {
                 calls.push(`ended:${reason}`)
             },
             detachSession: (): void => {
-                calls.push('manager_left')
+                calls.push('user_left')
             },
         }
         const handle = attachCalleeHangup({
@@ -543,7 +543,7 @@ describe('W10 control messages on the phone', () => {
                 handler.attach()
                 const payload = new TextEncoder().encode(JSON.stringify({ type: 'control', action: 'pause' }))
                 for (const listener of listeners) {
-                    listener(payload, undefined, undefined, 'trainer.control')
+                    listener(payload, undefined, undefined, 'voice.control')
                 }
             },
             get listeners() {
@@ -569,11 +569,11 @@ describe('W10 control messages on the phone', () => {
 })
 
 describe('W11 duration limit on the phone', () => {
-    test('the orchestrator deadline ends the call with timeout, as in the browser path', async () => {
+    test('the server deadline ends the call with timeout, as in the browser path', async () => {
         globalThis.fetch = (async () => new Response('', { status: 404 })) as unknown as typeof fetch
         const ended: string[] = []
         let committed = false
-        const probe = createOrchestratorDeadlineProbe({
+        const probe = createServerDeadlineProbe({
             config: workerConfig,
             sessionId: 's',
             isPastEndBy: () => true,
@@ -581,7 +581,7 @@ describe('W11 duration limit on the phone', () => {
             commitHangup: () => {
                 committed = true
             },
-            clearManagerEndTimer: () => undefined,
+            clearUserEndTimer: () => undefined,
             endAfterFarewell: () => {
                 ended.push('timeout')
             },
@@ -606,6 +606,7 @@ describe('W12 line check', () => {
             postStarted: async () => {
                 harness.events.push('started')
             },
+            sentence: LINE_CHECK_SENTENCES.en,
             say: (sentence) => {
                 said.push(sentence)
                 harness.events.push('speech')
@@ -620,7 +621,7 @@ describe('W12 line check', () => {
         })
         expect(harness.events).toEqual(['agent_ready', 'started', 'speech', 'ended:agent_hangup'])
         expect(harness.events.some((event) => event === 'turn' || event === 'usage')).toBe(false)
-        expect(said).toEqual([LINE_CHECK_SENTENCE])
+        expect(said).toEqual([LINE_CHECK_SENTENCES.en])
         expect(sleeps).toContain(LINE_CHECK_END_DELAY_MS)
     })
 
@@ -629,6 +630,7 @@ describe('W12 line check', () => {
         const events: string[] = []
         const done = runLineCheck({
             postStarted: () => Promise.resolve(),
+            sentence: LINE_CHECK_SENTENCES.en,
             say: () => ({
                 waitForPlayout: () =>
                     new Promise<void>((resolve) => {

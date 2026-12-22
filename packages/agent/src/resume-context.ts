@@ -2,12 +2,12 @@ import { llm } from '@livekit/agents'
 import type { AgentHistoryTurn } from './session-config.js'
 
 /**
- * Джоб, який піднявся після повернення менеджера, - новий процес: модель у ньому не пам'ятає
- * жодного слова з того, що вже прозвучало. Без засіяного контексту клієнт поводиться так, ніби
+ * Джоб, який піднявся після повернення співрозмовника, - новий процес: модель у ньому не пам'ятає
+ * жодного слова з того, що вже прозвучало. Без засіяного контексту агент поводиться так, ніби
  * розмова щойно почалась, і перепитує те, на що йому вже відповіли.
  *
- * Ролі перевертаються навмисно: у транскрипті «client» - це агент, тобто його власні репліки
- * для моделі є assistant, а репліки менеджера - user.
+ * Ролі перевертаються навмисно: у транскрипті «agent» - це агент, тобто його власні репліки
+ * для моделі є assistant, а репліки співрозмовника - user.
  */
 export function buildResumeChatContext(
     history: readonly AgentHistoryTurn[],
@@ -21,7 +21,7 @@ export function buildResumeChatContext(
             continue
         }
         context.addMessage({
-            role: turn.speaker === 'manager' ? 'user' : 'assistant',
+            role: turn.speaker === 'user' ? 'user' : 'assistant',
             content: turn.text,
         })
     }

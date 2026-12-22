@@ -28,13 +28,13 @@ describe('createEndCallTool', () => {
         const tool = createEndCallTool({ sessionId: 's1', onEndCall })
 
         const result = tool.execute(
-            { outcome: 'deal' },
+            { outcome: 'success' },
             toolOptions({ waitForPlayout: async () => undefined }),
         )
 
         await expect(result).rejects.toBeInstanceOf(voice.StopResponse)
         expect(onEndCall).toHaveBeenCalledTimes(1)
-        expect(onEndCall).toHaveBeenCalledWith('deal')
+        expect(onEndCall).toHaveBeenCalledWith('success')
     })
 
     test('lets the farewell finish playing before it signals the hangup', async () => {
@@ -58,7 +58,7 @@ describe('createEndCallTool', () => {
         expect(order).toEqual(['playout', 'hangup'])
     })
 
-    test('finishes a farewell the manager talked over before hanging up', async () => {
+    test('finishes a farewell the user talked over before hanging up', async () => {
         const order: string[] = []
         const onEndCall = mock(() => {
             order.push('hangup')
@@ -115,7 +115,7 @@ describe('createEndCallTool', () => {
 
         await expectHangup(
             tool.execute(
-                { outcome: 'deal' },
+                { outcome: 'success' },
                 toolOptions({ waitForPlayout: async () => undefined, generateReply }),
             ),
         )
@@ -187,25 +187,25 @@ describe('createEndCallTool', () => {
         expect(tool.description.toLowerCase()).toContain('never say')
     })
 
-    test('a training call ends with a deal, a refusal or a timeout', () => {
+    test('a call ends with success, a refusal or a timeout', () => {
         const tool = createEndCallTool({ sessionId: 's1', onEndCall: mock() })
         const schema = tool.parameters.shape.outcome
-        expect(schema.options).toEqual(['deal', 'refusal', 'timeout'])
-        expect(schema.description).toContain('deal')
+        expect(schema.options).toEqual(['success', 'refusal', 'timeout'])
+        expect(schema.description).toContain('success')
     })
 
-    test('an authoring interview ends only with brief_ready or not_enough_data', async () => {
+    test('an interview ends only with complete or not_enough_data', async () => {
         const onEndCall = mock()
-        const tool = createEndCallTool({ sessionId: 's1', mode: 'authoring', onEndCall })
+        const tool = createEndCallTool({ sessionId: 's1', profile: 'interview', onEndCall })
         const schema = tool.parameters.shape.outcome
-        expect(schema.options).toEqual(['brief_ready', 'not_enough_data'])
-        expect(schema.description).toContain('бриф готовий')
-        expect(schema.description).toContain('замало даних')
-        expect(tool.parameters.safeParse({ outcome: 'deal' }).success).toBe(false)
+        expect(schema.options).toEqual(['complete', 'not_enough_data'])
+        expect(schema.description).toContain('complete')
+        expect(schema.description).toContain('not_enough_data')
+        expect(tool.parameters.safeParse({ outcome: 'success' }).success).toBe(false)
 
         await expectHangup(
-            tool.execute({ outcome: 'brief_ready' }, toolOptions({ waitForPlayout: async () => undefined })),
+            tool.execute({ outcome: 'complete' }, toolOptions({ waitForPlayout: async () => undefined })),
         )
-        expect(onEndCall).toHaveBeenCalledWith('brief_ready')
+        expect(onEndCall).toHaveBeenCalledWith('complete')
     })
 })

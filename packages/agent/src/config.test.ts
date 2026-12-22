@@ -7,8 +7,8 @@ const REQUIRED_ENV: Readonly<Record<string, string>> = {
     LIVEKIT_API_SECRET: 'test-secret',
     LIVEKIT_AGENT_NAME: 'test-agent',
     OPENAI_API_KEY: 'test-openai-key',
-    AGENT_WORKER_VOICE_ORCH_URL: 'http://voice-orch.test',
-    VOICE_AGENT_INTERNAL_TOKEN: 'fake-internal-token-'.padEnd(32, 'x'),
+    VOICE_CORE_URL: 'http://voice-orch.test',
+    VOICE_CORE_INTERNAL_TOKEN: 'fake-internal-token-'.padEnd(32, 'x'),
 }
 
 const TOUCHED_KEYS = [...Object.keys(REQUIRED_ENV), 'AGENT_MAX_CONCURRENT_JOBS']

@@ -2,7 +2,7 @@ import { voice } from '@livekit/agents'
 import { describe, expect, test } from 'bun:test'
 import {
     AGENT_AUDIO_SUBSCRIBED,
-    greetOnManagerJoin,
+    greetOnUserJoin,
     promptOpening,
     startAgentFirstGreeting,
     waitForBrowserAudio,
@@ -21,13 +21,13 @@ function never(): Promise<never> {
     return new Promise(() => undefined)
 }
 
-describe('greetOnManagerJoin', () => {
-    test('greets once the manager is in the room', async () => {
+describe('greetOnUserJoin', () => {
+    test('greets once the user is in the room', async () => {
         const order: string[] = []
         const outcomes: GreetingOutcome[] = []
 
-        const result = await greetOnManagerJoin({
-            waitForManager: async () => {
+        const result = await greetOnUserJoin({
+            waitForUser: async () => {
                 order.push('joined')
             },
             greet: () => {
@@ -43,11 +43,11 @@ describe('greetOnManagerJoin', () => {
         expect(outcomes).toEqual(['greeted'])
     })
 
-    test('greets anyway when the manager never shows up', async () => {
+    test('greets anyway when the user never shows up', async () => {
         let greeted = false
 
-        const result = await greetOnManagerJoin({
-            waitForManager: never,
+        const result = await greetOnUserJoin({
+            waitForUser: never,
             greet: () => {
                 greeted = true
             },
@@ -62,8 +62,8 @@ describe('greetOnManagerJoin', () => {
     test('greets anyway when the wait itself fails', async () => {
         let greeted = false
 
-        const result = await greetOnManagerJoin({
-            waitForManager: () => Promise.reject(new Error('room gone')),
+        const result = await greetOnUserJoin({
+            waitForUser: () => Promise.reject(new Error('room gone')),
             greet: () => {
                 greeted = true
             },
@@ -78,8 +78,8 @@ describe('greetOnManagerJoin', () => {
     test('greets exactly once', async () => {
         let greetCount = 0
 
-        await greetOnManagerJoin({
-            waitForManager: async () => undefined,
+        await greetOnUserJoin({
+            waitForUser: async () => undefined,
             greet: () => {
                 greetCount += 1
             },
@@ -94,8 +94,8 @@ describe('greetOnManagerJoin', () => {
         const waits: number[] = []
         const order: string[] = []
 
-        await greetOnManagerJoin({
-            waitForManager: async () => {
+        await greetOnUserJoin({
+            waitForUser: async () => {
                 order.push('joined')
             },
             greet: () => {
@@ -137,7 +137,7 @@ describe('promptOpening', () => {
         }
     }
 
-    test('GPT-Live is directed with an opening that leaves room for a manager already talking', () => {
+    test('GPT-Live is directed with an opening that leaves room for a user already talking', () => {
         const calls = recorder()
         promptOpening({ provider: 'openai', promptSpeech: calls.promptSpeech, directSpeech: calls.directSpeech })
 
@@ -231,7 +231,7 @@ function startGreeting(direct: boolean): GreetingRig {
         promptSpeech: request,
         directSpeech: direct ? request : null,
         waitForListener: () => Promise.resolve(),
-        hasManagerSpoken: () => false,
+        hasUserSpoken: () => false,
         settleMs: 0,
         retryDelayMs: 10,
     })
@@ -269,7 +269,7 @@ describe('startAgentFirstGreeting', () => {
         expect(rig.timeline).toEqual(['request 1', 'interrupt 1', 'request 2'])
     })
 
-    test('a reply the model already started is not requested again, so the client greets once', async () => {
+    test('a reply the model already started is not requested again, so the agent greets once', async () => {
         const rig = startGreeting(true)
         await wait(1)
         rig.session.emitSpeechCreated(false)
@@ -287,7 +287,7 @@ describe('startAgentFirstGreeting', () => {
         expect(rig.timeline).toEqual(['request 1', 'interrupt 1', 'request 2'])
     })
 
-    test('the manager speaking first drops the unplayed greeting', async () => {
+    test('the user speaking first drops the unplayed greeting', async () => {
         const rig = startGreeting(false)
         await wait(1)
         rig.session.emit(voice.AgentSessionEventTypes.UserStateChanged, 'speaking')
@@ -393,8 +393,8 @@ describe('waitForBrowserAudio', () => {
 describe('greeting settle after the agent audio subscription', () => {
     test('a confirmed subscription uses the short settle instead of the blind one', async () => {
         const waits: number[] = []
-        await greetOnManagerJoin({
-            waitForManager: () => Promise.resolve(AGENT_AUDIO_SUBSCRIBED),
+        await greetOnUserJoin({
+            waitForUser: () => Promise.resolve(AGENT_AUDIO_SUBSCRIBED),
             greet: () => undefined,
             timeoutMs: 5_000,
             settleMs: 1_250,
@@ -413,8 +413,8 @@ describe('greeting settle after the agent audio subscription', () => {
 
     test('an unconfirmed subscription keeps the full settle', async () => {
         const waits: number[] = []
-        await greetOnManagerJoin({
-            waitForManager: () => Promise.resolve(undefined),
+        await greetOnUserJoin({
+            waitForUser: () => Promise.resolve(undefined),
             greet: () => undefined,
             timeoutMs: 5_000,
             settleMs: 1_250,

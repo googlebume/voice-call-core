@@ -1,10 +1,11 @@
 import type { VoiceSessionOutcome } from './contracts.js'
 import { looksLikeAbuse, looksLikeExplicitEndRequest, looksLikeFarewell } from './farewell.js'
+import { ASSISTANT_USER_END, resolvePrompt, type SessionProfile } from './prompts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 
-export type ManagerEndSignal = 'farewell' | 'explicit_end' | 'abuse'
+export type UserEndSignal = 'farewell' | 'explicit_end' | 'abuse'
 
-export function detectManagerEndSignal(text: string, locale: AgentLocale): ManagerEndSignal | null {
+export function detectUserEndSignal(text: string, locale: AgentLocale): UserEndSignal | null {
     if (looksLikeAbuse(text)) {
         return 'abuse'
     }
@@ -17,7 +18,7 @@ export function detectManagerEndSignal(text: string, locale: AgentLocale): Manag
     return null
 }
 
-const MANAGER_END_INSTRUCTIONS: Record<AgentLocale, Record<ManagerEndSignal, string>> = {
+const USER_END_INSTRUCTIONS: Record<AgentLocale, Record<UserEndSignal, string>> = {
     uk: {
         farewell:
             'Співрозмовник прощається. Скажи своє прощання однією-двома природними фразами в ролі, ' +
@@ -120,11 +121,16 @@ const MANAGER_END_INSTRUCTIONS: Record<AgentLocale, Record<ManagerEndSignal, str
     },
 }
 
-export function managerEndInstruction(signal: ManagerEndSignal, locale: AgentLocale): string {
-    const byLocale = MANAGER_END_INSTRUCTIONS[locale] ?? MANAGER_END_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]
-    return byLocale[signal]
+export function userEndInstruction(
+    signal: UserEndSignal,
+    locale: AgentLocale,
+    profile: SessionProfile = 'counterpart',
+): string {
+    const byLocale = USER_END_INSTRUCTIONS[locale] ?? USER_END_INSTRUCTIONS[AGENT_LOCALE_DEFAULT]
+    const text = profile === 'counterpart' ? byLocale[signal] : ASSISTANT_USER_END[signal]
+    return resolvePrompt('userEnd', text, { profile, locale, trigger: signal })
 }
 
-export function fallbackOutcome(signal: ManagerEndSignal): VoiceSessionOutcome {
+export function fallbackOutcome(signal: UserEndSignal): VoiceSessionOutcome {
     return signal === 'abuse' ? 'refusal' : ''
 }

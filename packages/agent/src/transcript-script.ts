@@ -8,10 +8,10 @@ import type { AgentLocale } from './locale.js'
 const CYRILLIC = /[\u0400-\u04FF]/
 const LATIN = /[A-Za-z]/
 // Ukrainian romanization never produces w, q, x or these English spellings: a short phrase
-// carrying them is English the manager actually said, not a romanized Ukrainian one.
+// carrying them is English the user actually said, not a romanized Ukrainian one.
 const ENGLISH_HINT = /[wqx]|th|ee|oo|ou/i
 // Short English replies that contain none of the letters above.
-const ENGLISH_WORDS = new Set(['yes', 'yeah', 'yep', 'ok', 'okay', 'hello', 'hi', 'sorry', 'sure', 'right', 'cool', 'nice', 'deal', 'great', 'fine', 'perfect', 'please', 'bye'])
+const ENGLISH_WORDS = new Set(['yes', 'yeah', 'yep', 'ok', 'okay', 'hello', 'hi', 'sorry', 'sure', 'right', 'cool', 'nice', 'success', 'great', 'fine', 'perfect', 'please', 'bye'])
 const MAX_WORDS = 6
 
 // Longest spellings first: the national romanization (KMU 2010) plus the common variants the
@@ -67,11 +67,11 @@ function isAcronym(word: string): boolean {
 }
 
 /**
- * Turns a romanized Ukrainian manager transcript back into Cyrillic. Anything that does not look
+ * Turns a romanized Ukrainian user transcript back into Cyrillic. Anything that does not look
  * like a short romanized phrase - Cyrillic text, longer speech, English words, acronyms - is
  * returned untouched.
  */
-export function restoreManagerScript(text: string, locale: AgentLocale): string {
+export function restoreUserScript(text: string, locale: AgentLocale): string {
     if (locale !== 'uk' || CYRILLIC.test(text) || !LATIN.test(text) || ENGLISH_HINT.test(text)) {
         return text
     }

@@ -10,7 +10,7 @@ import type { ParticipantLike } from './presence.js'
 import { registerShutdownRuntime } from './shutdown-runtime.js'
 
 const workerConfig = {
-    voiceOrchUrl: 'http://voice-orch.test',
+    coreUrl: 'http://voice-orch.test',
     internalToken: 'x'.repeat(32),
     requestTimeoutMs: 1_000,
 } as WorkerConfig
@@ -235,7 +235,7 @@ describe('agent-side hang-up of the phone line (AC10, AC11)', () => {
 
     test('agent end: the line is dropped before the turn flush and the ended report', async () => {
         const harness = startEnd(() => Promise.resolve())
-        harness.control.endSession('agent_hangup', 'deal')
+        harness.control.endSession('agent_hangup', 'success')
         await harness.control.waitForEndReport()
         expect(harness.order).toEqual([
             'publish:ended',

@@ -1,6 +1,7 @@
 import { llm } from '@livekit/agents'
 import { z } from 'zod'
 import type { WorkerConfig } from './config.js'
+import { resolvePrompt, type SessionProfile } from './prompts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 import { log, truncateText } from './logger.js'
 import { lookupKnowledgeBase } from './session-config.js'
@@ -10,10 +11,11 @@ export interface KbToolOptions {
     sessionId: string
     maxCalls: number
     locale?: AgentLocale
+    profile?: SessionProfile
 }
 
 const LOOKUP_DOCS_DESCRIPTION =
-    'Look up the sales documents you received before the call. Use only when the manager ' +
+    'Look up the documents you received before the call. Use only when the other person ' +
     'mentions a document, number or condition you do not already have in your materials. ' +
     'One short query about a single fact.'
 
@@ -27,32 +29,32 @@ export const KB_MESSAGES: Record<AgentLocale, KbMessages> = {
     uk: {
         empty: 'У документах цього немає.',
         unavailable: 'Зараз документи недоступні - скажи, що подивишся пізніше.',
-        limitReached: 'Більше документів під рукою немає - попроси менеджера надіслати.',
+        limitReached: 'Більше документів під рукою немає - попроси співрозмовника надіслати.',
     },
     en: {
         empty: 'This is not in the documents.',
         unavailable: 'The documents are currently unavailable - say that you will check later.',
-        limitReached: 'No more documents at hand - ask the manager to send them.',
+        limitReached: 'No more documents at hand - ask the other person to send them.',
     },
     fr: {
         empty: 'Ce n’est pas dans les documents.',
         unavailable: 'Les documents sont actuellement indisponibles - dis que tu regarderas plus tard.',
-        limitReached: 'Plus aucun document sous la main - demande au manager de les envoyer.',
+        limitReached: 'Plus aucun document sous la main - demande à l’interlocuteur de les envoyer.',
     },
     de: {
         empty: 'Das steht nicht in den Dokumenten.',
         unavailable: 'Die Dokumente sind derzeit nicht verfügbar - sag, dass du später nachschauen wirst.',
-        limitReached: 'Keine weiteren Dokumente zur Hand - bitte den Manager, sie zuzusenden.',
+        limitReached: 'Keine weiteren Dokumente zur Hand - bitte den Gesprächspartner, sie zuzusenden.',
     },
     it: {
         empty: 'Questo non è presente nei documenti.',
         unavailable: 'I documenti non sono attualmente disponibili - di’ che controllerai più tardi.',
-        limitReached: 'Non ci sono altri documenti a portata di mano - chiedi al manager di inviarli.',
+        limitReached: 'Non ci sono altri documenti a portata di mano - chiedi all’interlocutore di inviarli.',
     },
     es: {
         empty: 'Esto no está en los documentos.',
         unavailable: 'Los documentos no están disponibles en este momento - di que lo revisarás más tarde.',
-        limitReached: 'No hay más documentos a mano - pide al gerente que los envíe.',
+        limitReached: 'No hay más documentos a mano - pide al interlocutor que los envíe.',
     },
 }
 
@@ -85,9 +87,12 @@ export function createKbLookupTool(options: KbToolOptions): llm.AnonFunctionTool
     let callCount = 0
 
     return llm.tool({
-        description: LOOKUP_DOCS_DESCRIPTION,
+        description: resolvePrompt('lookupTool', LOOKUP_DOCS_DESCRIPTION, {
+            profile: options.profile ?? 'assistant',
+            locale,
+        }),
         parameters: z.object({
-            query: z.string().describe('One short query about a single fact from the sales documents.'),
+            query: z.string().describe('One short query about a single fact from the documents.'),
         }),
         execute: async ({ query }) => {
             const normalized = normalizeQuery(query)

@@ -1,9 +1,9 @@
 import { describe, expect, mock, test } from 'bun:test'
 import {
-    MANAGER_RELOAD_INPUT_OPTIONS,
-    ManagerPresence,
-    isManagerParticipant,
-    managerPresenceHandlers,
+    USER_RELOAD_INPUT_OPTIONS,
+    UserPresence,
+    isUserParticipant,
+    userPresenceHandlers,
 } from './presence.js'
 
 interface FakeClock {
@@ -38,12 +38,12 @@ function fakeClock(): FakeClock {
     }
 }
 
-describe('ManagerPresence', () => {
+describe('UserPresence', () => {
     // The whole point: a page reload leaves and re-joins, and the call has to survive it.
-    test('a manager who comes back inside the window keeps the call', () => {
+    test('a user who comes back inside the window keeps the call', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
 
         presence.left()
         expect(presence.waiting).toBe(true)
@@ -54,10 +54,10 @@ describe('ManagerPresence', () => {
         expect(presence.waiting).toBe(false)
     })
 
-    test('a manager who never comes back ends the call', () => {
+    test('a user who never comes back ends the call', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
 
         presence.left()
         clock.run()
@@ -71,7 +71,7 @@ describe('ManagerPresence', () => {
     test('a second leave while already waiting does not open a second window', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
 
         presence.left()
         presence.left()
@@ -79,16 +79,16 @@ describe('ManagerPresence', () => {
         expect(clock.pending()).toBe(1)
     })
 
-    // The grace timer can fire after a reconnect has already put the manager back - ending then
+    // The grace timer can fire after a reconnect has already put the user back - ending then
     // is the "call died right after I joined" report, especially when sessions are restarted fast.
-    test('a grace timer that fires while the manager is already back does nothing', () => {
+    test('a grace timer that fires while the user is already back does nothing', () => {
         const clock = fakeClock()
         const onAbsent = mock()
         let present = false
-        const presence = new ManagerPresence({
+        const presence = new UserPresence({
             graceMs: 25_000,
             onAbsent,
-            isManagerPresent: () => present,
+            isUserPresent: () => present,
             ...clock,
         })
 
@@ -102,7 +102,7 @@ describe('ManagerPresence', () => {
     test('a call that ended for other reasons is not ended again', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
 
         presence.left()
         presence.stop()
@@ -114,7 +114,7 @@ describe('ManagerPresence', () => {
     test('a leave after the call ended is ignored', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
 
         presence.stop()
         presence.left()
@@ -125,30 +125,30 @@ describe('ManagerPresence', () => {
     })
 })
 
-// Kinds as LiveKit numbers them: STANDARD is the browser, AGENT is the client itself, EGRESS is the
+// Kinds as LiveKit numbers them: STANDARD is the browser, AGENT is the agent itself, EGRESS is the
 // recorder. Only the first one says anything about whether a human is on the line.
 const STANDARD = { identity: 'mgr-abc-def', info: { kind: 0 } }
 const AGENT = { identity: 'agent-AJ_x', info: { kind: 4 } }
 const EGRESS = { identity: 'EG_x', info: { kind: 3 } }
 
-describe('isManagerParticipant', () => {
+describe('isUserParticipant', () => {
     test('only the browser counts', () => {
-        expect(isManagerParticipant(STANDARD)).toBe(true)
-        expect(isManagerParticipant(AGENT)).toBe(false)
-        expect(isManagerParticipant(EGRESS)).toBe(false)
+        expect(isUserParticipant(STANDARD)).toBe(true)
+        expect(isUserParticipant(AGENT)).toBe(false)
+        expect(isUserParticipant(EGRESS)).toBe(false)
     })
 })
 
-describe('managerPresenceHandlers', () => {
+describe('userPresenceHandlers', () => {
     function setup(): {
-        handlers: ReturnType<typeof managerPresenceHandlers>
+        handlers: ReturnType<typeof userPresenceHandlers>
         clock: FakeClock
         onAbsent: ReturnType<typeof mock>
     } {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
-        return { handlers: managerPresenceHandlers(presence), clock, onAbsent }
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
+        return { handlers: userPresenceHandlers(presence), clock, onAbsent }
     }
 
     test('a reload - leave then re-join - keeps the call', () => {
@@ -161,7 +161,7 @@ describe('managerPresenceHandlers', () => {
         expect(onAbsent).not.toHaveBeenCalled()
     })
 
-    test('the manager closing the tab ends the call', () => {
+    test('the user closing the tab ends the call', () => {
         const { handlers, clock, onAbsent } = setup()
 
         handlers.onParticipantDisconnected(STANDARD)
@@ -172,11 +172,11 @@ describe('managerPresenceHandlers', () => {
 
     // Reconnect / rapid re-start: the old participant's disconnect arrives after the new one is
     // already in remoteParticipants. Opening a grace window then ends a live call.
-    test('a stale disconnect is ignored when a manager is already in the room', () => {
+    test('a stale disconnect is ignored when a user is already in the room', () => {
         const clock = fakeClock()
         const onAbsent = mock()
-        const presence = new ManagerPresence({ graceMs: 25_000, onAbsent, ...clock })
-        const handlers = managerPresenceHandlers(presence, { hasManager: () => true })
+        const presence = new UserPresence({ graceMs: 25_000, onAbsent, ...clock })
+        const handlers = userPresenceHandlers(presence, { hasUser: () => true })
 
         handlers.onParticipantDisconnected(STANDARD)
         clock.run()
@@ -186,7 +186,7 @@ describe('managerPresenceHandlers', () => {
     })
 
     // The agent leaves the room at the end of every call, and the recorder comes and goes with
-    // egress. Neither may open an absence window over a manager who is still there.
+    // egress. Neither may open an absence window over a user who is still there.
     test('the agent and the recorder leaving change nothing', () => {
         const { handlers, clock, onAbsent } = setup()
 
@@ -198,10 +198,10 @@ describe('managerPresenceHandlers', () => {
     })
 })
 
-describe('MANAGER_RELOAD_INPUT_OPTIONS', () => {
-    // The runtime's default closes the session on the manager's first disconnect, which made every
+describe('USER_RELOAD_INPUT_OPTIONS', () => {
+    // The runtime's default closes the session on the user's first disconnect, which made every
     // page reload end the call. The absence window is what decides that now.
     test('leaves the runtime out of the disconnect decision', () => {
-        expect(MANAGER_RELOAD_INPUT_OPTIONS.closeOnDisconnect).toBe(false)
+        expect(USER_RELOAD_INPUT_OPTIONS.closeOnDisconnect).toBe(false)
     })
 })

@@ -5,7 +5,7 @@ export interface FirstTokenTimes {
     firstResponseChunkAt: number
     utteranceStartedAt: number | null
     utteranceEndedAt: number | null
-    lastManagerTranscriptAt: number | null
+    lastUserTranscriptAt: number | null
 }
 
 export function firstTokenLatencyFields(times: FirstTokenTimes): Record<string, number> {
@@ -16,8 +16,8 @@ export function firstTokenLatencyFields(times: FirstTokenTimes): Record<string, 
     if (times.utteranceEndedAt !== null) {
         fields['first_token_ms'] = times.firstResponseChunkAt - times.utteranceEndedAt
     }
-    if (times.lastManagerTranscriptAt !== null) {
-        fields['first_token_after_manager_text_ms'] = times.firstResponseChunkAt - times.lastManagerTranscriptAt
+    if (times.lastUserTranscriptAt !== null) {
+        fields['first_token_after_user_text_ms'] = times.firstResponseChunkAt - times.lastUserTranscriptAt
     }
     return fields
 }
@@ -27,7 +27,7 @@ export class LatencyTracker {
     private utteranceStartedAt: number | null = null
     private utteranceEndedAt: number | null = null
     private firstResponseChunkAt: number | null = null
-    private lastManagerTranscriptAt: number | null = null
+    private lastUserTranscriptAt: number | null = null
 
     constructor(session: voice.AgentSession, sessionId: string) {
         this.sessionId = sessionId
@@ -39,8 +39,8 @@ export class LatencyTracker {
         })
     }
 
-    onManagerTranscript(): void {
-        this.lastManagerTranscriptAt = Date.now()
+    onUserTranscript(): void {
+        this.lastUserTranscriptAt = Date.now()
     }
 
     private handleUserStateChanged(state: voice.UserState): void {
@@ -64,7 +64,7 @@ export class LatencyTracker {
         }
 
         if (state !== 'speaking' && this.firstResponseChunkAt !== null) {
-            log.info('client speech duration', {
+            log.info('agent speech duration', {
                 session_id: this.sessionId,
                 speech_ms: Date.now() - this.firstResponseChunkAt,
             })
@@ -83,9 +83,9 @@ export class LatencyTracker {
                 firstResponseChunkAt: this.firstResponseChunkAt,
                 utteranceStartedAt: this.utteranceStartedAt,
                 utteranceEndedAt: this.utteranceEndedAt,
-                lastManagerTranscriptAt: this.lastManagerTranscriptAt,
+                lastUserTranscriptAt: this.lastUserTranscriptAt,
             }),
         })
-        this.lastManagerTranscriptAt = null
+        this.lastUserTranscriptAt = null
     }
 }

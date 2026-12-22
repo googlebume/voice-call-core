@@ -8,12 +8,12 @@ describe('firstTokenLatencyFields', () => {
                 firstResponseChunkAt: 10_000,
                 utteranceStartedAt: 2_000,
                 utteranceEndedAt: 9_000,
-                lastManagerTranscriptAt: 9_400,
+                lastUserTranscriptAt: 9_400,
             }),
         ).toEqual({
             first_token_from_start_ms: 8_000,
             first_token_ms: 1_000,
-            first_token_after_manager_text_ms: 600,
+            first_token_after_user_text_ms: 600,
         })
     })
 
@@ -23,7 +23,7 @@ describe('firstTokenLatencyFields', () => {
                 firstResponseChunkAt: 10_000,
                 utteranceStartedAt: null,
                 utteranceEndedAt: null,
-                lastManagerTranscriptAt: null,
+                lastUserTranscriptAt: null,
             }),
         ).toEqual({})
     })

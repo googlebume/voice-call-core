@@ -15,7 +15,8 @@ export function createUsageReporter(
     let reported = false
     session.on(voice.AgentSessionEventTypes.MetricsCollected, (event) => {
         if (event.metrics.type === 'realtime_model_metrics') usageCollector.add(event.metrics)
-        // Only GPT-Live emits LLM metrics here: they belong to its backend Responses model.
+        // LLM metrics belong to the backend Responses model of GPT-Live, or to the text model of a
+        // cascaded custom provider.
         if (event.metrics.type === 'llm_metrics') backendCollector.add(event.metrics)
     })
 
@@ -48,7 +49,7 @@ export function createUsageReporter(
             await reportEvent(config, sessionId, {
                 event: 'usage',
                 occurred_at: new Date().toISOString(),
-                usage: { role: 'voice_backend', provider: 'openai', model, ...tokens },
+                usage: { role: 'voice_backend', provider: realtime.provider, model, ...tokens },
             })
         }
     }

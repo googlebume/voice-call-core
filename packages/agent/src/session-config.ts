@@ -2,18 +2,29 @@ import type { WorkerConfig } from './config.js'
 import type { VoiceEndReason, VoiceSessionOutcome, VoiceTurnSpeaker } from './contracts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale, toAgentLocale } from './locale.js'
 import { log } from './logger.js'
-import type { RealtimeProvider } from './realtime-model.js'
+import { type OutcomeOption, readOutcomes } from './end-marker.js'
+import { readSessionProfile, type SessionProfile } from './prompts.js'
+import type { InboundArrival } from './inbound.js'
+import { isKnownProvider, type RealtimeProvider } from './providers.js'
 
 export type GreetingMode = 'agent_first' | 'user_first'
 
 export type SessionChannel = 'browser' | 'phone' | 'line_check'
 
-export type SessionMode = 'free' | 'training' | 'exam' | 'authoring'
+/** Who called whom; a browser session counts as outbound and nothing looks at it. */
+export type CallDirection = 'inbound' | 'outbound'
+
 
 export interface AgentSessionConfig {
     sessionId: string
-    mode: SessionMode
+    /** Default behaviour of the agent on the line, see prompts.ts. */
+    profile: SessionProfile
+    /** Outcomes the agent may end the call with; empty means the defaults of the profile. */
+    outcomes: readonly OutcomeOption[]
+    /** Free-form data of the host, handed to custom tools and hooks untouched. */
+    metadata: Readonly<Record<string, string>>
     channel: SessionChannel
+    direction: CallDirection
     locale: AgentLocale
     followSpokenLanguage: boolean
     systemPrompt: string
@@ -35,12 +46,12 @@ export interface AgentSessionConfig {
     kbLookupMaxCalls: number
     softMinSeconds: number
     softMaxSeconds: number
-    /** When the client must start closing a course call; 0 for free training. */
+    /** When the agent must start closing a planned call; 0 when nobody planned a length. */
     wrapUpAfterSeconds: number
     overtimeAfterSeconds: number
     endBySeconds: number
     /**
-     * Контекст повернення. Джоб після повернення менеджера - новий процес, який нічого не
+     * Контекст повернення. Джоб після повернення співрозмовника - новий процес, який нічого не
      * пам'ятає: ані розмови, ані нумерації реплік, ані того, скільки часу вже минуло.
      */
     isResume: boolean
@@ -78,14 +89,14 @@ export type AgentEvent =
               is_resume_reaction?: boolean
           }
       }
-    | { event: 'manager_left'; occurred_at: string }
-    | { event: 'manager_returned'; occurred_at: string }
+    | { event: 'user_left'; occurred_at: string }
+    | { event: 'user_returned'; occurred_at: string }
     | {
           event: 'usage'
           occurred_at: string
           usage: {
               role: 'voice' | 'voice_backend'
-              provider: 'openai' | 'gemini'
+              provider: string
               model: string
               /** Session seconds of a voice model priced per second (GPT-Live). */
               billed_seconds?: number
@@ -150,7 +161,7 @@ function readHistory(value: unknown): readonly AgentHistoryTurn[] {
         const record = item as Record<string, unknown>
         const speaker = record['speaker']
         const text = record['text']
-        if ((speaker !== 'manager' && speaker !== 'client') || typeof text !== 'string') {
+        if ((speaker !== 'user' && speaker !== 'agent') || typeof text !== 'string') {
             continue
         }
         turns.push({ speaker, text })
@@ -165,8 +176,16 @@ function readStringList(value: unknown): readonly string[] {
     return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
 }
 
-// The learner is already staring at a connecting call by the time we get here, so it is worth
-// waiting out a voice-orchestrator restart or a brief network hiccup: giving up drops the call
+function readMetadata(value: unknown): Readonly<Record<string, string>> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return {}
+    }
+    const entries = Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    return Object.fromEntries(entries)
+}
+
+// The person is already staring at a connecting call by the time we get here, so it is worth
+// waiting out a voice core server restart or a brief network hiccup: giving up drops the call
 // with end_reason=error, which reads as "the conversation ended the moment it started". The
 // total stays under the greeting wait window, so a doomed job still fails fast enough.
 const FETCH_BACKOFF_MS = [200, 600, 1800, 3000, 4000] as const
@@ -178,9 +197,9 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** Host only - enough to spot a wrong orch without logging tokens or full paths. */
-export function voiceOrchHost(voiceOrchUrl: string): string {
+export function coreHost(coreUrl: string): string {
     try {
-        return new URL(voiceOrchUrl).host
+        return new URL(coreUrl).host
     } catch {
         return 'invalid-url'
     }
@@ -194,9 +213,6 @@ export function readSessionChannel(value: unknown): SessionChannel {
     return value === 'phone' || value === 'line_check' ? value : 'browser'
 }
 
-export function readSessionMode(value: unknown): SessionMode {
-    return value === 'training' || value === 'exam' || value === 'authoring' ? value : 'free'
-}
 
 function readBoolean(value: unknown, fallback: boolean): boolean {
     return typeof value === 'boolean' ? value : fallback
@@ -272,7 +288,7 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         kb_lookup_max_calls: readNumberField(record['kb_lookup_max_calls'], 4),
         soft_min_seconds: readNumberField(record['soft_min_seconds'], 240),
         soft_max_seconds: readNumberField(record['soft_max_seconds'], 480),
-        // An orchestrator that does not know these yet leaves the old behaviour in place: no
+        // A server that does not know these yet leaves the old behaviour in place: no
         // forced closing, and the call cut at its duration limit.
         wrap_up_after_seconds: readNumberField(record['wrap_up_after_seconds'], 0),
         overtime_after_seconds: readNumberField(
@@ -280,7 +296,7 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
             readNumberField(record['wrap_up_after_seconds'], 0),
         ),
         end_by_seconds: readNumberField(record['end_by_seconds'], 0),
-        // Старший оркестратор цих полів не знає - тоді джоб поводиться як раніше: перше
+        // Старший сервер цих полів не знає - тоді джоб поводиться як раніше: перше
         // під'єднання, нумерація з нуля, порожній контекст.
         is_resume: readBoolean(record['is_resume'], false),
         resume_count: readNumberField(record['resume_count'], 0),
@@ -293,24 +309,23 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
         previous_resume_lines: readStringList(record['previous_resume_lines']),
     }
 
-    const rawProvider = parsed.voice_provider ?? 'openai'
-    const provider: RealtimeProvider = rawProvider === 'gemini' ? 'gemini' : 'openai'
-    if (provider === 'openai' && rawProvider !== 'openai') {
-        log.warn('unknown voice provider in config, falling back to openai', {
-            session_id: sessionId,
-            raw_provider: rawProvider,
-            fallback: 'openai',
-        })
+    const rawProvider = parsed.voice_provider
+    const provider: RealtimeProvider = rawProvider === '' ? 'openai' : rawProvider
+    if (!isKnownProvider(provider)) {
+        throw new Error(`unknown voice provider "${provider}": register it with registerRealtimeProvider`)
     }
 
-    const mode = readSessionMode(record['mode'])
+    const profile = readSessionProfile(record['profile'])
 
     return {
         sessionId: parsed.session_id,
-        mode,
+        profile,
+        outcomes: readOutcomes(record['outcomes']),
+        metadata: readMetadata(record['metadata']),
         channel: readSessionChannel(record['channel']),
+        direction: record['call_direction'] === 'inbound' ? 'inbound' : 'outbound',
         locale,
-        followSpokenLanguage: mode === 'authoring' && record['follow_spoken_language'] === true,
+        followSpokenLanguage: record['follow_spoken_language'] === true,
         systemPrompt: parsed.system_prompt,
         realtimeModel: parsed.realtime_model,
         provider,
@@ -343,11 +358,44 @@ export function parseAgentConfig(body: unknown, sessionId: string): AgentSession
     }
 }
 
+function withModelFallbacks(cfg: WorkerConfig, config: AgentSessionConfig): AgentSessionConfig {
+    return {
+        ...config,
+        realtimeModel:
+            config.realtimeModel.trim() === '' && config.provider === 'openai'
+                ? cfg.realtimeModelFallback
+                : config.realtimeModel,
+        transcribeModel:
+            config.provider === 'openai' && config.transcribeModel.trim() === ''
+                ? cfg.transcribeModelFallback
+                : config.transcribeModel,
+    }
+}
+
+/**
+ * Where a call gets its configuration and sends its events. The default is the HTTP API of the
+ * voice core server; implement this to run the agent against your own backend.
+ */
+export interface SessionBackend {
+    /** Returns the agent-config document (snake_case, see docs/HTTP_API.md). Throw to refuse the call. */
+    fetchConfig: (sessionId: string) => Promise<unknown>
+    /** Throw when the event was not stored: idempotent events are sent again. */
+    sendEvent: (sessionId: string, event: AgentEvent) => Promise<void>
+    lookupKnowledge?: (sessionId: string, query: string, topK: number) => Promise<readonly string[]>
+    /** Decides on a ringing call: the id of its session, or null to hang up unanswered. */
+    acceptInbound?: (call: InboundArrival) => Promise<string | null>
+    /** Polled near the end of a call; `false` makes the agent say goodbye and leave. */
+    isOpen?: (sessionId: string) => Promise<boolean>
+}
+
 export async function fetchSessionConfig(
     cfg: WorkerConfig,
     sessionId: string,
 ): Promise<AgentSessionConfig> {
-    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/agent-config`
+    if (cfg.backend !== undefined) {
+        return withModelFallbacks(cfg, parseAgentConfig(await cfg.backend.fetchConfig(sessionId), sessionId))
+    }
+    const url = `${cfg.coreUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/agent-config`
     let lastError: Error = new Error('fetchSessionConfig failed')
 
     for (let attempt = 0; attempt < FETCH_BACKOFF_MS.length; attempt += 1) {
@@ -371,27 +419,18 @@ export async function fetchSessionConfig(
 
             const body: unknown = await response.json()
             const config = parseAgentConfig(body, sessionId)
-            const realtimeModel =
-                config.realtimeModel.trim() === '' ? cfg.realtimeModelFallback : config.realtimeModel
-            const transcribeModel =
-                config.provider === 'openai' && config.transcribeModel.trim() === ''
-                    ? cfg.transcribeModelFallback
-                    : config.transcribeModel
+            const resolved = withModelFallbacks(cfg, config)
             log.info('agent-config fetched', {
                 session_id: sessionId,
                 locale: config.locale,
                 prompt_length: config.systemPrompt.length,
-                realtime_model: realtimeModel,
+                realtime_model: resolved.realtimeModel,
                 greeting_mode: config.greetingMode,
-                mode: config.mode,
+                profile: config.profile,
                 channel: config.channel,
                 kb_lookup_enabled: config.kbLookupEnabled,
             })
-            return {
-                ...config,
-                realtimeModel,
-                transcribeModel,
-            }
+            return resolved
         } catch (err) {
             lastError = err instanceof Error ? err : new Error(String(err))
             if (lastError.message.includes('not found')) {
@@ -403,7 +442,7 @@ export async function fetchSessionConfig(
             }
             log.warn('agent-config fetch failed, retrying', {
                 session_id: sessionId,
-                voice_orch: voiceOrchHost(cfg.voiceOrchUrl),
+                voice_core: coreHost(cfg.coreUrl),
                 attempt: attempt + 1,
                 error: lastError.message,
                 backoff_ms: delay,
@@ -418,7 +457,14 @@ export async function fetchSessionConfig(
 export type SessionOpenProbe = 'open' | 'closed' | 'unknown'
 
 export async function probeSessionOpen(cfg: WorkerConfig, sessionId: string): Promise<SessionOpenProbe> {
-    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/agent-config`
+    if (cfg.backend !== undefined) {
+        try {
+            return (await cfg.backend.isOpen?.(sessionId)) === false ? 'closed' : 'open'
+        } catch {
+            return 'unknown'
+        }
+    }
+    const url = `${cfg.coreUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/agent-config`
     try {
         const response = await fetch(url, {
             method: 'GET',
@@ -437,8 +483,8 @@ export async function probeSessionOpen(cfg: WorkerConfig, sessionId: string): Pr
     }
 }
 
-// 'timed_out': the request was aborted after the timeout, so the orchestrator may still have
-// applied it. Only idempotent events (turns) retry it; `started` and `manager_left` do not,
+// 'timed_out': the request was aborted after the timeout, so the server may still have
+// applied it. Only idempotent events (turns) retry it; `started` and `user_left` do not,
 // because a late first attempt plus a retry would start a second egress or re-mark away.
 export type EventDelivery = 'delivered' | 'retryable' | 'timed_out' | 'rejected'
 
@@ -458,7 +504,20 @@ export async function sendEvent(
     sessionId: string,
     event: AgentEvent,
 ): Promise<EventDelivery> {
-    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/events`
+    if (cfg.backend !== undefined) {
+        try {
+            await cfg.backend.sendEvent(sessionId, event)
+            return 'delivered'
+        } catch (err) {
+            log.warn('session backend rejected an event', {
+                session_id: sessionId,
+                event: event.event,
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return 'retryable'
+        }
+    }
+    const url = `${cfg.coreUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/events`
     try {
         const response = await fetch(url, {
             method: 'POST',
@@ -560,7 +619,15 @@ export async function lookupKnowledgeBase(
     query: string,
     topK: number,
 ): Promise<KbLookupResult> {
-    const url = `${cfg.voiceOrchUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/kb-lookup`
+    if (cfg.backend !== undefined) {
+        try {
+            const fragments = (await cfg.backend.lookupKnowledge?.(sessionId, query, topK)) ?? []
+            return { fragments, status: fragments.length === 0 ? 'empty' : 'ok' }
+        } catch {
+            return { fragments: [], status: 'unavailable' }
+        }
+    }
+    const url = `${cfg.coreUrl}/internal/v1/sessions/${encodeURIComponent(sessionId)}/kb-lookup`
     try {
         const response = await fetch(url, {
             method: 'POST',

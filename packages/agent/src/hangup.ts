@@ -1,10 +1,10 @@
 /**
  * Both hangup paths used to fire on a fixed delay, and a delay is not the same thing as "the
- * client has finished talking". The transcript item lands when the model's text is complete, but
+ * agent has finished talking". The transcript item lands when the model's text is complete, but
  * its audio is still playing out - so a wrap-up turn, which is the longest of the call (collect
  * what is open, name a reason to go, say goodbye), got chopped mid-sentence.
  *
- * Ending is therefore gated on silence rather than on a stopwatch: wait while the client is
+ * Ending is therefore gated on silence rather than on a stopwatch: wait while the agent is
  * speaking, end as soon as it stops. The cap is what keeps a stuck "speaking" state from holding
  * the call open forever.
  */

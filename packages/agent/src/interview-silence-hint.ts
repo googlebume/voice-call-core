@@ -1,8 +1,9 @@
+import { resolvePrompt } from './prompts.js'
 import { AGENT_LOCALE_DEFAULT, type AgentLocale } from './locale.js'
 
-export const AUTHORING_SILENCE_HINT_MS = 30_000
+export const INTERVIEW_SILENCE_HINT_MS = 30_000
 
-export const AUTHORING_SILENCE_HINT_TEXTS: Record<AgentLocale, string> = {
+export const INTERVIEW_SILENCE_HINT_TEXTS: Record<AgentLocale, string> = {
     uk: 'Можете пропустити це питання, повернемося до нього пізніше.',
     en: 'You can skip this question, we will come back to it later.',
     de: 'Sie können diese Frage überspringen, wir kommen später darauf zurück.',
@@ -11,26 +12,26 @@ export const AUTHORING_SILENCE_HINT_TEXTS: Record<AgentLocale, string> = {
     it: 'Può saltare questa domanda, ci torneremo più tardi.',
 }
 
-export function authoringSilenceHintInstruction(locale: AgentLocale): string {
-    const text = AUTHORING_SILENCE_HINT_TEXTS[locale] ?? AUTHORING_SILENCE_HINT_TEXTS[AGENT_LOCALE_DEFAULT]
-    return (
-        'The administrator has been silent for a while. Say exactly this one sentence in a calm, friendly ' +
+export function interviewSilenceHintInstruction(locale: AgentLocale): string {
+    const text = INTERVIEW_SILENCE_HINT_TEXTS[locale] ?? INTERVIEW_SILENCE_HINT_TEXTS[AGENT_LOCALE_DEFAULT]
+    const instruction =
+        'The person has been silent for a while. Say exactly this one sentence in a calm, friendly ' +
         `tone and nothing else, then wait for them: "${text}" Do not ask another question, do not end the ` +
         'call and do not call any tool.'
-    )
+    return resolvePrompt('silenceHint', instruction, { profile: 'interview', locale })
 }
 
-export interface AuthoringSilenceHintOptions {
+export interface InterviewSilenceHintOptions {
     silenceMs: number
     now: () => number
 }
 
-export class AuthoringSilenceHint {
-    private readonly options: AuthoringSilenceHintOptions
+export class InterviewSilenceHint {
+    private readonly options: InterviewSilenceHintOptions
     private lastSpeechAtMs: number
     private hinted = false
 
-    constructor(options: AuthoringSilenceHintOptions) {
+    constructor(options: InterviewSilenceHintOptions) {
         this.options = options
         this.lastSpeechAtMs = options.now()
     }
